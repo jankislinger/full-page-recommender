@@ -3,7 +3,9 @@
 The Full Page Recommender (FPR) delivers personalized pages with collections
 of items instead of a single list. Relevant collections appear at the top,
 using soft de-duplication to showcase the catalog and encourage users to
-explore beyond their typical interests.
+explore beyond their typical interests. FPR is described in
+[_"Full-Page Recommender: A Modular Framework for Multi-Carousel
+Recommendations"_][acm-fpr] (ACM RecSys '25).
 
 A collection is a labeled group of scored items. Collections can maintain
 fixed item orders, useful for static lists like _"Top 10 Books This Week."_
@@ -14,9 +16,10 @@ Movies"_ than in _"Post-Apocalyptic Movies"_ due to audience preferences.
 
 Scores can be derived from one or multiple recommendation models. For
 example, metadata-based models could handle _"Just Released"_ collections,
-while rating-based models fit others. FPR doesn’t include a model yet, but
-there are plans to add [EASE][ease-arxiv] and tools for auto-generating
-collections using Node2Vec embedding and nested clustering.
+while rating-based models fit others. FPR also includes built-in rankers for
+[EASE][ease-arxiv] (`PyEaseFPR`) and two-tower embeddings (`PyTwoTowerFPR`),
+with plans to add tools for auto-generating collections using Node2Vec
+embeddings and nested clustering.
 
 ## Key Features
 
@@ -101,21 +104,40 @@ git clone git@github.com:jankislinger/full-page-recommender.git
 cd full-page-recommender
 ```
 
-Run example in Python:
+Run the benchmark script in Python:
 
 ```shell
-poetry shell
-poetry install --no-root
+uv sync
 maturin develop
-python scripts/benchmark_recommend.py
+uv run --no-sync python scripts/benchmark_recommend.py
 ```
 
-Run example blazingly fast in Python:
+Run the benchmark blazingly fast with a release build:
 
 ```shell
 maturin develop --release
-python scripts/benchmark_recommend.py
+uv run --no-sync python scripts/benchmark_recommend.py
 ```
+
+Or use `recommend` directly from Python:
+
+```python
+from full_page_recommender import PyCollection, recommend
+
+collections = [
+    PyCollection(scores=[0.5, 0.1], items=[1, 4]),
+    PyCollection(scores=[0.3, 0.2], items=[0, 2], is_sorted=True),
+]
+page = recommend(collections, position_mask=[0.8, 0.2], num_rows=1)
+print(page)
+# RecommendedPage(
+#     rows=[
+#         RecommendedRow(collection_index=0, items=[1, 4]),
+#     ]
+# )
+```
+
+[acm-fpr]: https://dl.acm.org/doi/10.1145/3705328.3748753
 
 [ease-arxiv]: https://arxiv.org/abs/1905.03375
 
