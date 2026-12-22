@@ -20,7 +20,7 @@ impl Collection {
         }
     }
 
-    pub fn iter_items(&self) -> Iter<usize> {
+    pub fn iter_items(&self) -> Iter<'_, usize> {
         self.items.iter()
     }
 

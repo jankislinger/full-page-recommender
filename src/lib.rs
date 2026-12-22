@@ -1,12 +1,13 @@
 use crate::collection::Collection;
-use crate::ease::EaseRanker;
+use crate::models::ease::EaseRanker;
+use crate::models::two_tower::TwoTowerRanker;
 use crate::ranker::{CollectionDefinition, Ranker};
 use crate::recommender_state::RecommenderState;
 use pyo3::prelude::*;
 use std::sync::Arc;
 
 mod collection;
-pub mod ease;
+pub mod models;
 pub mod ranker;
 mod recommender_state;
 
@@ -121,10 +122,90 @@ impl PyEaseFPR {
     }
 }
 
+pub struct TwoTowerFPR {
+    ranker: TwoTowerRanker,
+    collections: Vec<CollectionDefinition>,
+    position_mask: Vec<f64>,
+    num_rows: usize,
+    temp_penalty: f64,
+    cooling_factor: f64,
+}
+
+impl TwoTowerFPR {
+    pub fn new(
+        embeddings: Vec<Vec<f64>>,
+        items_in_collections: Vec<Vec<usize>>,
+        position_mask: Vec<f64>,
+        num_rows: usize,
+        temp_penalty: f64,
+        cooling_factor: f64,
+    ) -> Self {
+        let ranker = TwoTowerRanker::new(embeddings);
+        let collections = items_in_collections
+            .iter()
+            .map(|items| CollectionDefinition::new(items, false))
+            .collect();
+        Self {
+            ranker,
+            collections,
+            position_mask,
+            num_rows,
+            temp_penalty,
+            cooling_factor,
+        }
+    }
+
+    pub fn recommend(&self, user_embedding: &[f64]) -> Vec<(usize, Vec<usize>)> {
+        self.ranker.recommend_page(
+            user_embedding,
+            &self.collections,
+            &self.position_mask,
+            self.num_rows,
+            self.temp_penalty,
+            self.cooling_factor,
+        )
+    }
+}
+
+#[pyclass]
+struct PyTwoTowerFPR {
+    inner: Arc<TwoTowerFPR>,
+}
+
+#[pymethods]
+impl PyTwoTowerFPR {
+    #[new]
+    #[pyo3(signature = (embeddings, items_in_collections, position_mask, *, num_rows, temp_penalty, cooling_factor))]
+    fn py_new(
+        embeddings: Vec<Vec<f64>>,
+        items_in_collections: Vec<Vec<usize>>,
+        position_mask: Vec<f64>,
+        num_rows: usize,
+        temp_penalty: f64,
+        cooling_factor: f64,
+    ) -> Self {
+        let inner = TwoTowerFPR::new(
+            embeddings,
+            items_in_collections,
+            position_mask,
+            num_rows,
+            temp_penalty,
+            cooling_factor,
+        );
+        Self {
+            inner: Arc::new(inner),
+        }
+    }
+
+    fn recommend(&self, user_embedding: Vec<f64>) -> Vec<(usize, Vec<usize>)> {
+        self.inner.recommend(&user_embedding)
+    }
+}
+
 #[pymodule]
 mod full_page_recommender {
     #[pymodule_export]
-    use super::{PyCollection, PyEaseFPR};
+    use super::{PyCollection, PyEaseFPR, PyTwoTowerFPR};
 
     #[pymodule_export]
     use super::recommend;
