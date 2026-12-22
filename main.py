@@ -1,3 +1,5 @@
+"""Benchmark script for full-page recommendations."""
+
 import random
 import time
 
@@ -5,6 +7,7 @@ from full_page_recommender import PyCollection, recommend
 
 
 def main() -> None:
+    """Run a synthetic recommendation benchmark and print results."""
     num_collections = 1_000
     num_items_in_collection = 250
     num_items = 10_000
@@ -19,12 +22,11 @@ def main() -> None:
 
     collections = [
         PyCollection(
-            index=i,
             scores=[random.random() for _ in range(num_items_in_collection)],
             items=[random.randrange(num_items) for _ in range(num_items_in_collection)],
             is_sorted=random.random() < sorted_ratio,
         )
-        for i in range(num_collections)
+        for _ in range(num_collections)
     ]
 
     start_time = time.time()

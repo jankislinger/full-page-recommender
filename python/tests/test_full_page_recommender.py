@@ -1,17 +1,26 @@
+"""Unit tests for full_page_recommender."""
+
 import random
 import time
 import unittest
+
 import numpy as np
-from full_page_recommender import PyCollection, recommend, PyEaseFPR, PyTwoTowerFPR
+from full_page_recommender import PyCollection, PyEaseFPR, PyTwoTowerFPR, recommend
 
 
 class TestPyCollection(unittest.TestCase):
+    """Tests for PyCollection."""
+
     def test_py_collections_init(self):
+        """Test PyCollection initialization."""
         PyCollection(scores=[0.5, 0.1], items=[1, 4], is_sorted=False)
 
 
 class TestRecommend(unittest.TestCase):
+    """Tests for the recommend function."""
+
     def test_recommend(self):
+        """Test basic recommendation generation."""
         collections = [
             PyCollection([0.5, 0.1], [1, 4], False),
             PyCollection([0.3, 0.3, 0.2, 0.1], [0, 1, 2, 3], True),
@@ -24,7 +33,10 @@ class TestRecommend(unittest.TestCase):
 
 
 class TestEaseFPR(unittest.TestCase):
+    """Tests for PyEaseFPR."""
+
     def test_recommend(self):
+        """Test recommendations produced by PyEaseFPR."""
         ease_mat = [
             [0.0, 0.2, 0.9, 0.1],
             [0.2, 0.0, 0.2, 0.1],
@@ -51,6 +63,7 @@ class TestEaseFPR(unittest.TestCase):
         self.assertListEqual(recommendations, expected)
 
     def test_benchmark(self):
+        """Benchmark PyEaseFPR on a synthetic dataset."""
         num_items = 10_000
         num_collections = 3000
         min_items_per_collection = 50
@@ -80,12 +93,16 @@ class TestEaseFPR(unittest.TestCase):
 
 
 def random_indices(num_items: int, k_min: int, k_max: int) -> list[int]:
+    """Sample between k_min and k_max unique item indices."""
     k = random.randint(k_min, k_max)
     return random.sample(range(num_items), k=k)
 
 
 class TestTwoTowerFPR(unittest.TestCase):
+    """Tests for PyTwoTowerFPR."""
+
     def test_recommend(self):
+        """Test recommendations produced by PyTwoTowerFPR."""
         embeddings = [
             [0.1, 0.1],
             [0.5, 0.2],

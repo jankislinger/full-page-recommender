@@ -11,7 +11,17 @@ pub mod models;
 pub mod ranker;
 mod recommender_state;
 
-#[pyclass]
+/// A collection of scored items that can be recommended as a single row.
+///
+/// Args:
+///     scores (list[float]): Score of each item, aligned with `items`.
+///     items (list[int]): Non-negative item indices.
+///     is_sorted (bool): Whether the item order is fixed. If false, items are
+///         ordered by their score when recommended.
+///
+/// Examples:
+///     >>> collection = PyCollection(scores=[0.5, 0.1], items=[1, 4])
+#[pyclass(module = "full_page_recommender")]
 struct PyCollection {
     inner: Collection,
 }
@@ -26,6 +36,31 @@ impl PyCollection {
     }
 }
 
+/// Recommend a full page of rows from scored collections.
+///
+/// Rows are selected greedily and each collection is used at most once. Items
+/// already shown on the page are penalized to reduce repetition.
+///
+/// Args:
+///     collections (list[PyCollection]): Candidate collections.
+///     position_mask (list[float]): Weight of each column position. Its length
+///         is the maximum number of items in a row.
+///     num_rows (int): Maximum number of rows to recommend.
+///     temp_penalty (float): Factor applied to the score of an item for each unit
+///         of its temperature, which rises by one when shown. Use 1.0 to disable.
+///     cooling_factor (float): Factor by which item temperatures are multiplied
+///         after each row. Lower values make the penalty fade faster.
+///
+/// Returns:
+///     list[tuple[int, list[int]]]: Collection index and item indices of each row.
+///
+/// Examples:
+///     >>> collections = [
+///     ...     PyCollection([0.5, 0.1], [1, 4]),
+///     ...     PyCollection([0.3, 0.2], [0, 2], is_sorted=True),
+///     ... ]
+///     >>> recommend(collections, position_mask=[0.8, 0.2], num_rows=1)
+///     [(0, [1, 4])]
 #[pyfunction]
 #[pyo3(signature = (collections, position_mask, num_rows, *, temp_penalty=0.1, cooling_factor=0.85))]
 fn recommend(
@@ -86,7 +121,30 @@ impl EaseFPR {
     }
 }
 
-#[pyclass]
+/// Full-page recommender scoring items with an EASE item-item matrix.
+///
+/// Args:
+///     ease_mat (np.ndarray | list[list[float]]): Square item-item weight matrix,
+///         with rows for history items and columns for scored items.
+///     items_in_collections (list[list[int]]): Item indices of each collection.
+///     position_mask (list[float]): Weight of each column position. Its length
+///         is the maximum number of items in a row.
+///     num_rows (int): Maximum number of rows to recommend.
+///     temp_penalty (float): Factor applied to the score of an item for each unit
+///         of its temperature, which rises by one when shown. Use 1.0 to disable.
+///     cooling_factor (float): Factor by which item temperatures are multiplied
+///         after each row. Lower values make the penalty fade faster.
+///
+/// Examples:
+///     >>> fpr = PyEaseFPR(
+///     ...     ease_mat=[[0.0, 0.9], [0.9, 0.0]],
+///     ...     items_in_collections=[[0, 1]],
+///     ...     position_mask=[0.8, 0.2],
+///     ...     num_rows=1,
+///     ...     temp_penalty=0.1,
+///     ...     cooling_factor=0.85,
+///     ... )
+#[pyclass(module = "full_page_recommender")]
 struct PyEaseFPR {
     inner: Arc<EaseFPR>,
 }
@@ -117,6 +175,31 @@ impl PyEaseFPR {
         }
     }
 
+    /// Recommend a page for a user based on their item history.
+    ///
+    /// Args:
+    ///     history (list[int]): Indices of items the user interacted with. These
+    ///         items receive a very low score.
+    ///
+    /// Returns:
+    ///     list[tuple[int, list[int]]]: Collection index and item indices of each row.
+    ///
+    /// Examples:
+    ///     >>> fpr = PyEaseFPR(
+    ///     ...     ease_mat=[
+    ///     ...         [0.0, 0.2, 0.9, 0.1],
+    ///     ...         [0.2, 0.0, 0.2, 0.1],
+    ///     ...         [0.3, 0.2, 0.0, 0.1],
+    ///     ...         [0.1, 0.2, 0.3, 0.0],
+    ///     ...     ],
+    ///     ...     items_in_collections=[[0, 1], [1, 2], [1, 3], [2, 3]],
+    ///     ...     position_mask=[0.8, 0.2],
+    ///     ...     num_rows=2,
+    ///     ...     temp_penalty=1.0,
+    ///     ...     cooling_factor=1.0,
+    ///     ... )
+    ///     >>> fpr.recommend(history=[0])
+    ///     [(1, [2, 1]), (3, [2, 3])]
     fn recommend(&self, history: Vec<usize>) -> Vec<(usize, Vec<usize>)> {
         self.inner.recommend(&history)
     }
@@ -167,7 +250,29 @@ impl TwoTowerFPR {
     }
 }
 
-#[pyclass]
+/// Full-page recommender scoring items by user-item embedding dot products.
+///
+/// Args:
+///     embeddings (np.ndarray | list[list[float]]): Embedding of each item.
+///     items_in_collections (list[list[int]]): Item indices of each collection.
+///     position_mask (list[float]): Weight of each column position. Its length
+///         is the maximum number of items in a row.
+///     num_rows (int): Maximum number of rows to recommend.
+///     temp_penalty (float): Factor applied to the score of an item for each unit
+///         of its temperature, which rises by one when shown. Use 1.0 to disable.
+///     cooling_factor (float): Factor by which item temperatures are multiplied
+///         after each row. Lower values make the penalty fade faster.
+///
+/// Examples:
+///     >>> fpr = PyTwoTowerFPR(
+///     ...     embeddings=[[0.1, 0.1], [0.5, 0.2]],
+///     ...     items_in_collections=[[0, 1]],
+///     ...     position_mask=[0.8, 0.2],
+///     ...     num_rows=1,
+///     ...     temp_penalty=0.1,
+///     ...     cooling_factor=0.85,
+///     ... )
+#[pyclass(module = "full_page_recommender")]
 struct PyTwoTowerFPR {
     inner: Arc<TwoTowerFPR>,
 }
@@ -197,11 +302,32 @@ impl PyTwoTowerFPR {
         }
     }
 
+    /// Recommend a page for a user based on their embedding.
+    ///
+    /// Args:
+    ///     user_embedding (list[float]): User embedding with the same dimension as
+    ///         the item embeddings.
+    ///
+    /// Returns:
+    ///     list[tuple[int, list[int]]]: Collection index and item indices of each row.
+    ///
+    /// Examples:
+    ///     >>> fpr = PyTwoTowerFPR(
+    ///     ...     embeddings=[[0.1, 0.1], [0.5, 0.2], [0.9, 0.5], [0.2, 0.1]],
+    ///     ...     items_in_collections=[[0, 1], [1, 2], [1, 3], [2, 3]],
+    ///     ...     position_mask=[0.8, 0.2],
+    ///     ...     num_rows=2,
+    ///     ...     temp_penalty=1.0,
+    ///     ...     cooling_factor=1.0,
+    ///     ... )
+    ///     >>> fpr.recommend(user_embedding=[1.0, 1.0])
+    ///     [(1, [2, 1]), (3, [2, 3])]
     fn recommend(&self, user_embedding: Vec<f64>) -> Vec<(usize, Vec<usize>)> {
         self.inner.recommend(&user_embedding)
     }
 }
 
+/// Full-page recommendations: select and order collections and their items.
 #[pymodule]
 mod full_page_recommender {
     #[pymodule_export]

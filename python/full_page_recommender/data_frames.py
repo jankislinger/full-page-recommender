@@ -1,3 +1,5 @@
+"""Polars DataFrame helpers for full-page recommendations."""
+
 import polars as pl
 
 from full_page_recommender import PyCollection, recommend
@@ -17,9 +19,11 @@ def recommend_frames_2(
     Args:
         items (pl.DataFrame): A data frame containing items.
         collections (pl.DataFrame): A data frame containing collections.
-        items_in_collections (pl.DataFrame): A data frame containing items in collections.
+        items_in_collections (pl.DataFrame): A data frame containing items
+            in collections.
         position_mask (list[float]): Weights of column position.
         num_rows (int): Number of rows to recommend.
+        **kwargs: Additional keyword arguments passed to `recommend`.
 
     Returns:
         pl.DataFrame: A data frame containing recommendations.
@@ -52,6 +56,7 @@ def recommend_frames_2(
         │ 0       ┆ 0          ┆ 0             ┆ 1       │
         │ 0       ┆ 1          ┆ 0             ┆ 4       │
         └─────────┴────────────┴───────────────┴─────────┘
+
     """
     items = items.select("item_id", "item_score")
     collections = collections.select("collection_id", "is_sorted", "collection_score")
@@ -91,6 +96,7 @@ def recommend_frames_2(
 
 
 def score_fun() -> pl.Expr:
+    """Return the Polars expression used to compute item-collection scores."""
     return pl.col("item_score") * pl.col("collection_score") * pl.col("affinity")
 
 
@@ -101,7 +107,8 @@ def recommend_frame(
 
     Args:
         collections (pl.DataFrame): A data frame containing collections.
-        items_in_collections (pl.DataFrame): A data frame containing items in collections.
+        items_in_collections (pl.DataFrame): A data frame containing items
+            in collections.
 
     Returns:
         pl.DataFrame: A data frame containing recommendations.
@@ -126,6 +133,7 @@ def recommend_frame(
         │ 0          ┆ 1     ┆ 0                   ┆ 0             │
         │ 0          ┆ 4     ┆ 0                   ┆ 1             │
         └────────────┴───────┴─────────────────────┴───────────────┘
+
     """
     collections = (
         items_in_collections.group_by("collection")
@@ -147,5 +155,6 @@ def recommend_frame(
 
 
 def into_collection_list(collections: pl.DataFrame) -> list[PyCollection]:
+    """Convert a grouped collections DataFrame into a list of PyCollection objects."""
     collections = collections.select("scores", "item_ids", "is_sorted")
     return [PyCollection(*row) for row in collections.iter_rows()]

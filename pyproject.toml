@@ -6,19 +6,21 @@ authors = [
     { name = "Jan Kislinger", email = "jan.kislinger@gmail.com" }
 ]
 readme = "README.md"
-requires-python = ">=3.10"
+requires-python = ">=3.12"
 dependencies = []
 
 [project.optional-dependencies]
 frames = [
-    "polars>=1.26.0",
+    "polars>=2.2.0",
 ]
 
 [dependency-groups]
 dev = [
-    "numpy>=2.2.5",
-    "pytest>=8.3.5",
-    "ruff>=0.11.2",
+    "full-page-recommender[frames]",
+    "numpy>=2.5.5",
+    "pytest>=9.2.0",
+    "ruff>=0.17.8",
+    "ty>=1.5.0",
 ]
 
 [build-system]
@@ -32,4 +34,11 @@ python-source = "python"
 [tool.pytest.ini_options]
 addopts = "--doctest-modules"
 
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "D"]
 
+[tool.ruff.lint.pydocstyle]
+convention = "google"
+
+[tool.ruff.lint.per-file-ignores]
+"python/full_page_recommender/__init__.py" = ["F40", "F405", "D104"]
