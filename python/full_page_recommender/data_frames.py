@@ -79,7 +79,9 @@ def recommend_frames_2(
     recommendations = recommend(py_collections, position_mask, num_rows, **kwargs)
     return (
         pl.DataFrame(
-            recommendations, schema=["collection_index", "item_ids"], orient="row"
+            [(r.collection_index, r.items) for r in recommendations.rows],
+            schema=["collection_index", "item_ids"],
+            orient="row",
         )
         .with_columns(pl.int_range(pl.len()).alias("row_idx"))
         .join(
@@ -147,7 +149,11 @@ def recommend_frame(
     ]
     recommendations = recommend(py_collections, [0.8, 0.2], 1)
     return (
-        pl.DataFrame(recommendations, schema=["collection", "items"], orient="row")
+        pl.DataFrame(
+            [(r.collection_index, r.items) for r in recommendations.rows],
+            schema=["collection", "items"],
+            orient="row",
+        )
         .with_columns(pl.int_range(pl.len()).alias("collection_position"))
         .explode("items")
         .with_columns(pl.int_range(pl.len()).over("collection").alias("item_position"))

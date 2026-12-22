@@ -1,0 +1,40 @@
+"""Pydantic models for full-page recommender outputs."""
+
+from pydantic import BaseModel, ConfigDict
+
+
+class RecommendedRow(BaseModel):
+    """A single recommended row on a full page.
+
+    Attributes:
+        collection_index (int): Index of the recommended collection.
+        items (list[int]): Ordered indices of the recommended items in the row.
+    """
+
+    model_config = ConfigDict(frozen=True)
+
+    collection_index: int
+    items: list[int]
+
+
+class RecommendedPage(BaseModel):
+    """A full-page recommendation consisting of ordered rows.
+
+    Attributes:
+        rows (list[RecommendedRow]): Ordered recommended rows on the page.
+    """
+
+    model_config = ConfigDict(frozen=True)
+
+    rows: list[RecommendedRow]
+
+    def __repr__(self) -> str:
+        """Return a multi-line Python-formatted representation of the page."""
+        if not self.rows:
+            return "RecommendedPage(rows=[])"
+        formatted_rows = ",\n".join(f"        {row!r}" for row in self.rows)
+        return f"RecommendedPage(\n    rows=[\n{formatted_rows},\n    ]\n)"
+
+    def __str__(self) -> str:
+        """Return a multi-line formatted string representation of the page."""
+        return repr(self)

@@ -107,14 +107,14 @@ Run example in Python:
 poetry shell
 poetry install --no-root
 maturin develop
-python main.py
+python scripts/benchmark_recommend.py
 ```
 
 Run example blazingly fast in Python:
 
 ```shell
 maturin develop --release
-python main.py
+python scripts/benchmark_recommend.py
 ```
 
 [ease-arxiv]: https://arxiv.org/abs/1905.03375

@@ -4,12 +4,39 @@ use crate::models::two_tower::TwoTowerRanker;
 use crate::ranker::{CollectionDefinition, Ranker};
 use crate::recommender_state::RecommenderState;
 use pyo3::prelude::*;
+use pyo3::types::PyDict;
 use std::sync::Arc;
 
 mod collection;
 pub mod models;
 pub mod ranker;
 mod recommender_state;
+
+fn into_recommended_page(py: Python<'_>, rows: Vec<(usize, Vec<usize>)>) -> PyResult<Py<PyAny>> {
+    let models = py.import("full_page_recommender.models")?;
+    let row_construct = models
+        .getattr("RecommendedRow")?
+        .getattr("model_construct")?;
+    let page_construct = models
+        .getattr("RecommendedPage")?
+        .getattr("model_construct")?;
+
+    let py_rows: Vec<Py<PyAny>> = rows
+        .into_iter()
+        .map(|(collection_index, items)| {
+            let kwargs = PyDict::new(py);
+            kwargs.set_item("collection_index", collection_index)?;
+            kwargs.set_item("items", items)?;
+            row_construct.call((), Some(&kwargs)).map(Bound::unbind)
+        })
+        .collect::<PyResult<_>>()?;
+
+    let page_kwargs = PyDict::new(py);
+    page_kwargs.set_item("rows", py_rows)?;
+    page_construct
+        .call((), Some(&page_kwargs))
+        .map(Bound::unbind)
+}
 
 /// A collection of scored items that can be recommended as a single row.
 ///
@@ -52,7 +79,7 @@ impl PyCollection {
 ///         after each row. Lower values make the penalty fade faster.
 ///
 /// Returns:
-///     list[tuple[int, list[int]]]: Collection index and item indices of each row.
+///     RecommendedPage: Recommended page containing ordered rows.
 ///
 /// Examples:
 ///     >>> collections = [
@@ -60,20 +87,26 @@ impl PyCollection {
 ///     ...     PyCollection([0.3, 0.2], [0, 2], is_sorted=True),
 ///     ... ]
 ///     >>> recommend(collections, position_mask=[0.8, 0.2], num_rows=1)
-///     [(0, [1, 4])]
+///     RecommendedPage(
+///         rows=[
+///             RecommendedRow(collection_index=0, items=[1, 4]),
+///         ]
+///     )
 #[pyfunction]
 #[pyo3(signature = (collections, position_mask, num_rows, *, temp_penalty=0.1, cooling_factor=0.85))]
 fn recommend(
+    py: Python<'_>,
     collections: Vec<PyRef<PyCollection>>,
     position_mask: Vec<f64>,
     num_rows: usize,
     temp_penalty: f64,
     cooling_factor: f64,
-) -> Vec<(usize, Vec<usize>)> {
+) -> PyResult<Py<PyAny>> {
     // TODO: do it without cloning Collection
     let collections: Vec<Collection> = collections.iter().map(|c| (c.inner).clone()).collect();
     let mut recommender_state = RecommenderState::new(&collections, position_mask);
-    recommender_state.recommend_page(num_rows, temp_penalty, cooling_factor)
+    let rows = recommender_state.recommend_page(num_rows, temp_penalty, cooling_factor);
+    into_recommended_page(py, rows)
 }
 
 pub struct EaseFPR {
@@ -182,7 +215,7 @@ impl PyEaseFPR {
     ///         items receive a very low score.
     ///
     /// Returns:
-    ///     list[tuple[int, list[int]]]: Collection index and item indices of each row.
+    ///     RecommendedPage: Recommended page containing ordered rows.
     ///
     /// Examples:
     ///     >>> fpr = PyEaseFPR(
@@ -199,9 +232,15 @@ impl PyEaseFPR {
     ///     ...     cooling_factor=1.0,
     ///     ... )
     ///     >>> fpr.recommend(history=[0])
-    ///     [(1, [2, 1]), (3, [2, 3])]
-    fn recommend(&self, history: Vec<usize>) -> Vec<(usize, Vec<usize>)> {
-        self.inner.recommend(&history)
+    ///     RecommendedPage(
+    ///         rows=[
+    ///             RecommendedRow(collection_index=1, items=[2, 1]),
+    ///             RecommendedRow(collection_index=3, items=[2, 3]),
+    ///         ]
+    ///     )
+    fn recommend(&self, py: Python<'_>, history: Vec<usize>) -> PyResult<Py<PyAny>> {
+        let rows = self.inner.recommend(&history);
+        into_recommended_page(py, rows)
     }
 }
 
@@ -309,7 +348,7 @@ impl PyTwoTowerFPR {
     ///         the item embeddings.
     ///
     /// Returns:
-    ///     list[tuple[int, list[int]]]: Collection index and item indices of each row.
+    ///     RecommendedPage: Recommended page containing ordered rows.
     ///
     /// Examples:
     ///     >>> fpr = PyTwoTowerFPR(
@@ -321,9 +360,15 @@ impl PyTwoTowerFPR {
     ///     ...     cooling_factor=1.0,
     ///     ... )
     ///     >>> fpr.recommend(user_embedding=[1.0, 1.0])
-    ///     [(1, [2, 1]), (3, [2, 3])]
-    fn recommend(&self, user_embedding: Vec<f64>) -> Vec<(usize, Vec<usize>)> {
-        self.inner.recommend(&user_embedding)
+    ///     RecommendedPage(
+    ///         rows=[
+    ///             RecommendedRow(collection_index=1, items=[2, 1]),
+    ///             RecommendedRow(collection_index=3, items=[2, 3]),
+    ///         ]
+    ///     )
+    fn recommend(&self, py: Python<'_>, user_embedding: Vec<f64>) -> PyResult<Py<PyAny>> {
+        let rows = self.inner.recommend(&user_embedding);
+        into_recommended_page(py, rows)
     }
 }
 

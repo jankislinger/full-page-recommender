@@ -1,5 +1,7 @@
 import numpy as np
 
+from .models import RecommendedPage
+
 __all__ = ["PyCollection", "PyEaseFPR", "PyTwoTowerFPR", "recommend"]
 
 class PyCollection:
@@ -18,7 +20,7 @@ class PyEaseFPR:
         temp_penalty: float,
         cooling_factor: float,
     ) -> None: ...
-    def recommend(self, history: list[int]) -> list[tuple[int, list[int]]]: ...
+    def recommend(self, history: list[int]) -> RecommendedPage: ...
 
 class PyTwoTowerFPR:
     def __init__(
@@ -31,7 +33,7 @@ class PyTwoTowerFPR:
         temp_penalty: float,
         cooling_factor: float,
     ) -> None: ...
-    def recommend(self, user_embedding: list[float]) -> list[tuple[int, list[int]]]: ...
+    def recommend(self, user_embedding: list[float]) -> RecommendedPage: ...
 
 def recommend(
     collections: list[PyCollection],
@@ -40,4 +42,4 @@ def recommend(
     *,
     temp_penalty: float = 0.1,
     cooling_factor: float = 0.85,
-) -> list[tuple[int, list[int]]]: ...
+) -> RecommendedPage: ...
