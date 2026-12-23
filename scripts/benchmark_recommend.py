@@ -28,7 +28,7 @@ Results:
 import random
 import time
 
-from full_page_recommender import PyCollection, recommend
+from full_page_recommender import Collection, recommend
 
 NUM_COLLECTIONS = 2_000
 NUM_ITEMS_IN_COLLECTION = 250
@@ -48,7 +48,7 @@ def main() -> None:
     position_mask = [x / sum(position_mask) for x in position_mask]
 
     collections = [
-        PyCollection(
+        Collection(
             scores=[random.random() for _ in range(NUM_ITEMS_IN_COLLECTION)],
             items=[random.randrange(NUM_ITEMS) for _ in range(NUM_ITEMS_IN_COLLECTION)],
             is_sorted=random.random() < SORTED_RATIO,

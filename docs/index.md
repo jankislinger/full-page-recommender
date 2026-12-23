@@ -30,11 +30,11 @@ Recommendations"_](https://dl.acm.org/doi/10.1145/3705328.3748753) (ACM RecSys '
 ## Quickstart
 
 ```python
-from full_page_recommender import PyCollection, recommend
+from full_page_recommender import Collection, recommend
 
 collections = [
-    PyCollection(scores=[0.5, 0.1], items=[1, 4]),
-    PyCollection(scores=[0.3, 0.2], items=[0, 2], is_sorted=True),
+    Collection(scores=[0.5, 0.1], items=[1, 4]),
+    Collection(scores=[0.3, 0.2], items=[0, 2], is_sorted=True),
 ]
 page = recommend(collections, position_mask=[0.8, 0.2], num_rows=1)
 print(page)

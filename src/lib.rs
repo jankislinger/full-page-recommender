@@ -5,7 +5,7 @@ use crate::ranker::{CollectionDefinition, Ranker};
 use crate::recommender_state::RecommenderState;
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
-use pyo3::types::PyDict;
+use pyo3::types::{PyDict, PyTuple};
 use std::sync::Arc;
 
 mod collection;
@@ -17,44 +17,171 @@ fn into_recommended_page(
     py: Python<'_>,
     rows: Vec<(usize, Vec<usize>)>,
     score: f64,
-) -> PyResult<Py<PyAny>> {
-    let models = py.import("full_page_recommender.models")?;
-    let row_construct = models
-        .getattr("RecommendedRow")?
-        .getattr("model_construct")?;
-    let page_construct = models
-        .getattr("RecommendedPage")?
-        .getattr("model_construct")?;
-
-    let py_rows: Vec<Py<PyAny>> = rows
+) -> PyResult<RecommendedPage> {
+    let rows = rows
         .into_iter()
         .map(|(collection_index, items)| {
-            let kwargs = PyDict::new(py);
-            kwargs.set_item("collection_index", collection_index)?;
-            kwargs.set_item("items", items)?;
-            row_construct.call((), Some(&kwargs)).map(Bound::unbind)
+            Py::new(py, RecommendedRow::py_new(py, collection_index, items)?)
         })
         .collect::<PyResult<_>>()?;
+    RecommendedPage::py_new(py, rows, score)
+}
 
-    let page_kwargs = PyDict::new(py);
-    page_kwargs.set_item("rows", py_rows)?;
-    page_kwargs.set_item("score", score)?;
-    page_construct
-        .call((), Some(&page_kwargs))
-        .map(Bound::unbind)
+/// A single recommended row on a full page.
+///
+/// Args:
+///     collection_index (int): Index of the recommended collection.
+///     items (Sequence[int]): Ordered indices of the recommended items in the row.
+///
+/// Examples:
+///     >>> row = RecommendedRow(collection_index=0, items=[1, 4])
+///     >>> row.items
+///     (1, 4)
+#[pyclass(module = "full_page_recommender", frozen)]
+struct RecommendedRow {
+    /// Index of the recommended collection.
+    #[pyo3(get)]
+    collection_index: usize,
+    /// Ordered indices of the recommended items in the row.
+    #[pyo3(get)]
+    items: Py<PyTuple>,
+}
+
+#[pymethods]
+impl RecommendedRow {
+    #[new]
+    fn py_new(py: Python<'_>, collection_index: usize, items: Vec<usize>) -> PyResult<Self> {
+        Ok(Self {
+            collection_index,
+            items: PyTuple::new(py, items)?.unbind(),
+        })
+    }
+
+    /// Convert the row to a dictionary of built-in types.
+    ///
+    /// Returns:
+    ///     dict[str, Any]: Dictionary with keys `collection_index` and `items`.
+    ///
+    /// Examples:
+    ///     >>> RecommendedRow(collection_index=0, items=[1, 4]).to_dict()
+    ///     {'collection_index': 0, 'items': [1, 4]}
+    fn to_dict<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
+        let dict = PyDict::new(py);
+        dict.set_item("collection_index", self.collection_index)?;
+        dict.set_item("items", self.items.bind(py).to_list())?;
+        Ok(dict)
+    }
+
+    fn __eq__(&self, py: Python<'_>, other: &Self) -> PyResult<bool> {
+        Ok(self.collection_index == other.collection_index
+            && self.items.bind(py).eq(other.items.bind(py))?)
+    }
+
+    fn __repr__(&self, py: Python<'_>) -> PyResult<String> {
+        Ok(format!(
+            "RecommendedRow(collection_index={}, items={})",
+            self.collection_index,
+            self.items.bind(py).repr()?
+        ))
+    }
+
+    /// Support pickling and copying.
+    fn __getnewargs__(&self, py: Python<'_>) -> (usize, Py<PyTuple>) {
+        (self.collection_index, self.items.clone_ref(py))
+    }
+}
+
+/// A full-page recommendation consisting of ordered rows.
+///
+/// Args:
+///     rows (Sequence[RecommendedRow]): Ordered recommended rows on the page.
+///     score (float): Discounted sum of the recommended row scores.
+///
+/// Examples:
+///     >>> page = RecommendedPage(rows=[RecommendedRow(0, [1, 4])], score=0.42)
+///     >>> page.rows
+///     (RecommendedRow(collection_index=0, items=(1, 4)),)
+#[pyclass(module = "full_page_recommender", frozen)]
+struct RecommendedPage {
+    /// Ordered recommended rows on the page.
+    #[pyo3(get)]
+    rows: Py<PyTuple>,
+    /// Discounted sum of the recommended row scores.
+    #[pyo3(get)]
+    score: f64,
+}
+
+#[pymethods]
+impl RecommendedPage {
+    #[new]
+    fn py_new(py: Python<'_>, rows: Vec<Py<RecommendedRow>>, score: f64) -> PyResult<Self> {
+        Ok(Self {
+            rows: PyTuple::new(py, rows)?.unbind(),
+            score,
+        })
+    }
+
+    /// Convert the page and its rows to dictionaries of built-in types.
+    ///
+    /// Returns:
+    ///     dict[str, Any]: Dictionary with keys `rows` and `score`.
+    ///
+    /// Examples:
+    ///     >>> RecommendedPage([RecommendedRow(0, [1, 4])], score=0.42).to_dict()
+    ///     {'rows': [{'collection_index': 0, 'items': [1, 4]}], 'score': 0.42}
+    fn to_dict<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
+        let rows = self
+            .rows
+            .bind(py)
+            .iter()
+            .map(|row| row.cast::<RecommendedRow>()?.get().to_dict(py))
+            .collect::<PyResult<Vec<_>>>()?;
+        let dict = PyDict::new(py);
+        dict.set_item("rows", rows)?;
+        dict.set_item("score", self.score)?;
+        Ok(dict)
+    }
+
+    fn __eq__(&self, py: Python<'_>, other: &Self) -> PyResult<bool> {
+        Ok(self.score == other.score && self.rows.bind(py).eq(other.rows.bind(py))?)
+    }
+
+    fn __repr__(&self, py: Python<'_>) -> PyResult<String> {
+        let score = self.score.into_pyobject(py)?.repr()?;
+        let rows = self.rows.bind(py);
+        if rows.is_empty() {
+            return Ok(format!("RecommendedPage(rows=(), score={score})"));
+        }
+        let mut formatted_rows = String::new();
+        for row in rows.iter() {
+            formatted_rows.push_str(&format!("        {},\n", row.repr()?));
+        }
+        Ok(format!(
+            "RecommendedPage(\n    rows=(\n{formatted_rows}    ),\n    score={score},\n)"
+        ))
+    }
+
+    /// Support pickling and copying.
+    fn __getnewargs__(&self, py: Python<'_>) -> (Py<PyTuple>, f64) {
+        (self.rows.clone_ref(py), self.score)
+    }
 }
 
 /// A collection of scored items that can be recommended as a single row.
 ///
 /// Args:
-///     scores (list[float]): Score of each item, aligned with `items`.
-///     items (list[int]): Non-negative item indices.
+///     scores (Sequence[float]): Score of each item, aligned with `items`.
+///     items (Sequence[int]): Non-negative item indices.
 ///     is_sorted (bool): Whether the item order is fixed. If false, items are
 ///         ordered by their score when recommended.
 ///
+/// Raises:
+///     ValueError: If `scores` and `items` differ in length or a score is NaN.
+///
 /// Examples:
-///     >>> collection = PyCollection(scores=[0.5, 0.1], items=[1, 4])
-#[pyclass(module = "full_page_recommender")]
+///     >>> Collection(scores=[0.5, 0.1], items=[1, 4])
+///     Collection(scores=(0.5, 0.1), items=(1, 4), is_sorted=False)
+#[pyclass(name = "Collection", module = "full_page_recommender", frozen)]
 struct PyCollection {
     inner: Collection,
 }
@@ -63,9 +190,74 @@ struct PyCollection {
 impl PyCollection {
     #[new]
     #[pyo3(signature = (scores, items, is_sorted=false))]
-    fn py_new(scores: Vec<f64>, items: Vec<usize>, is_sorted: bool) -> Self {
+    fn py_new(scores: Vec<f64>, items: Vec<usize>, is_sorted: bool) -> PyResult<Self> {
+        if scores.len() != items.len() {
+            return Err(PyValueError::new_err(format!(
+                "scores and items must have the same length, got {} and {}",
+                scores.len(),
+                items.len()
+            )));
+        }
+        if scores.iter().any(|score| score.is_nan()) {
+            return Err(PyValueError::new_err("scores must not contain NaN"));
+        }
         let inner = Collection::new(&scores, &items, is_sorted);
-        PyCollection { inner }
+        Ok(PyCollection { inner })
+    }
+
+    /// Score of each item, aligned with `items`.
+    #[getter]
+    fn scores<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
+        PyTuple::new(py, self.inner.scores())
+    }
+
+    /// Item indices.
+    #[getter]
+    fn items<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
+        PyTuple::new(py, self.inner.items())
+    }
+
+    /// Whether the item order is fixed.
+    #[getter]
+    fn is_sorted(&self) -> bool {
+        self.inner.is_sorted()
+    }
+
+    /// Convert the collection to a dictionary of built-in types.
+    ///
+    /// Returns:
+    ///     dict[str, Any]: Dictionary with keys `scores`, `items` and `is_sorted`.
+    ///
+    /// Examples:
+    ///     >>> Collection(scores=[0.5, 0.1], items=[1, 4]).to_dict()
+    ///     {'scores': [0.5, 0.1], 'items': [1, 4], 'is_sorted': False}
+    fn to_dict<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
+        let dict = PyDict::new(py);
+        dict.set_item("scores", self.inner.scores())?;
+        dict.set_item("items", self.inner.items())?;
+        dict.set_item("is_sorted", self.inner.is_sorted())?;
+        Ok(dict)
+    }
+
+    fn __eq__(&self, other: &Self) -> bool {
+        self.inner == other.inner
+    }
+
+    fn __repr__(&self, py: Python<'_>) -> PyResult<String> {
+        let scores = self.scores(py)?.repr()?;
+        let items = self.items(py)?.repr()?;
+        let is_sorted = if self.is_sorted() { "True" } else { "False" };
+        Ok(format!(
+            "Collection(scores={scores}, items={items}, is_sorted={is_sorted})"
+        ))
+    }
+
+    /// Support pickling and copying.
+    fn __getnewargs__<'py>(
+        &self,
+        py: Python<'py>,
+    ) -> PyResult<(Bound<'py, PyTuple>, Bound<'py, PyTuple>, bool)> {
+        Ok((self.scores(py)?, self.items(py)?, self.is_sorted()))
     }
 }
 
@@ -76,7 +268,7 @@ impl PyCollection {
 /// repetition.
 ///
 /// Args:
-///     collections (list[PyCollection]): Candidate collections.
+///     collections (list[Collection]): Candidate collections.
 ///     position_mask (list[float]): Weight of each column position. Its length
 ///         is the maximum number of items in a row.
 ///     num_rows (int): Maximum number of rows to recommend.
@@ -97,14 +289,14 @@ impl PyCollection {
 ///
 /// Examples:
 ///     >>> collections = [
-///     ...     PyCollection([0.5, 0.1], [1, 4]),
-///     ...     PyCollection([0.3, 0.2], [0, 2], is_sorted=True),
+///     ...     Collection([0.5, 0.1], [1, 4]),
+///     ...     Collection([0.3, 0.2], [0, 2], is_sorted=True),
 ///     ... ]
 ///     >>> recommend(collections, position_mask=[0.8, 0.2], num_rows=1)
 ///     RecommendedPage(
-///         rows=[
-///             RecommendedRow(collection_index=0, items=[1, 4]),
-///         ],
+///         rows=(
+///             RecommendedRow(collection_index=0, items=(1, 4)),
+///         ),
 ///         score=0.42,
 ///     )
 #[pyfunction]
@@ -117,7 +309,7 @@ fn recommend(
     temp_penalty: f64,
     cooling_factor: f64,
     beam_width: usize,
-) -> PyResult<Py<PyAny>> {
+) -> PyResult<RecommendedPage> {
     if beam_width == 0 {
         return Err(PyValueError::new_err("beam_width must be at least 1"));
     }
@@ -195,7 +387,7 @@ impl EaseFPR {
 ///         after each row. Lower values make the penalty fade faster.
 ///
 /// Examples:
-///     >>> fpr = PyEaseFPR(
+///     >>> fpr = EaseRecommender(
 ///     ...     ease_mat=[[0.0, 0.9], [0.9, 0.0]],
 ///     ...     items_in_collections=[[0, 1]],
 ///     ...     position_mask=[0.8, 0.2],
@@ -203,7 +395,7 @@ impl EaseFPR {
 ///     ...     temp_penalty=0.1,
 ///     ...     cooling_factor=0.85,
 ///     ... )
-#[pyclass(module = "full_page_recommender")]
+#[pyclass(name = "EaseRecommender", module = "full_page_recommender", frozen)]
 struct PyEaseFPR {
     inner: Arc<EaseFPR>,
 }
@@ -244,7 +436,7 @@ impl PyEaseFPR {
     ///     RecommendedPage: Recommended page containing ordered rows.
     ///
     /// Examples:
-    ///     >>> fpr = PyEaseFPR(
+    ///     >>> fpr = EaseRecommender(
     ///     ...     ease_mat=[
     ///     ...         [0.0, 0.2, 0.9, 0.1],
     ///     ...         [0.2, 0.0, 0.2, 0.1],
@@ -259,13 +451,13 @@ impl PyEaseFPR {
     ///     ... )
     ///     >>> fpr.recommend(history=[0])
     ///     RecommendedPage(
-    ///         rows=[
-    ///             RecommendedRow(collection_index=1, items=[2, 1]),
-    ///             RecommendedRow(collection_index=3, items=[2, 3]),
-    ///         ],
+    ///         rows=(
+    ///             RecommendedRow(collection_index=1, items=(2, 1)),
+    ///             RecommendedRow(collection_index=3, items=(2, 3)),
+    ///         ),
     ///         score=1.13,
     ///     )
-    fn recommend(&self, py: Python<'_>, history: Vec<usize>) -> PyResult<Py<PyAny>> {
+    fn recommend(&self, py: Python<'_>, history: Vec<usize>) -> PyResult<RecommendedPage> {
         let (rows, score) = py.detach(|| self.inner.recommend(&history));
         into_recommended_page(py, rows, score)
     }
@@ -331,7 +523,7 @@ impl TwoTowerFPR {
 ///         after each row. Lower values make the penalty fade faster.
 ///
 /// Examples:
-///     >>> fpr = PyTwoTowerFPR(
+///     >>> fpr = TwoTowerRecommender(
 ///     ...     embeddings=[[0.1, 0.1], [0.5, 0.2]],
 ///     ...     items_in_collections=[[0, 1]],
 ///     ...     position_mask=[0.8, 0.2],
@@ -339,7 +531,7 @@ impl TwoTowerFPR {
 ///     ...     temp_penalty=0.1,
 ///     ...     cooling_factor=0.85,
 ///     ... )
-#[pyclass(module = "full_page_recommender")]
+#[pyclass(name = "TwoTowerRecommender", module = "full_page_recommender", frozen)]
 struct PyTwoTowerFPR {
     inner: Arc<TwoTowerFPR>,
 }
@@ -379,7 +571,7 @@ impl PyTwoTowerFPR {
     ///     RecommendedPage: Recommended page containing ordered rows.
     ///
     /// Examples:
-    ///     >>> fpr = PyTwoTowerFPR(
+    ///     >>> fpr = TwoTowerRecommender(
     ///     ...     embeddings=[[0.1, 0.1], [0.5, 0.2], [0.9, 0.5], [0.2, 0.1]],
     ///     ...     items_in_collections=[[0, 1], [1, 2], [1, 3], [2, 3]],
     ///     ...     position_mask=[0.8, 0.2],
@@ -389,13 +581,13 @@ impl PyTwoTowerFPR {
     ///     ... )
     ///     >>> fpr.recommend(user_embedding=[1.0, 1.0])
     ///     RecommendedPage(
-    ///         rows=[
-    ///             RecommendedRow(collection_index=1, items=[2, 1]),
-    ///             RecommendedRow(collection_index=3, items=[2, 3]),
-    ///         ],
+    ///         rows=(
+    ///             RecommendedRow(collection_index=1, items=(2, 1)),
+    ///             RecommendedRow(collection_index=3, items=(2, 3)),
+    ///         ),
     ///         score=1.85,
     ///     )
-    fn recommend(&self, py: Python<'_>, user_embedding: Vec<f64>) -> PyResult<Py<PyAny>> {
+    fn recommend(&self, py: Python<'_>, user_embedding: Vec<f64>) -> PyResult<RecommendedPage> {
         let (rows, score) = py.detach(|| self.inner.recommend(&user_embedding));
         into_recommended_page(py, rows, score)
     }
@@ -405,7 +597,7 @@ impl PyTwoTowerFPR {
 #[pymodule]
 mod full_page_recommender {
     #[pymodule_export]
-    use super::{PyCollection, PyEaseFPR, PyTwoTowerFPR};
+    use super::{PyCollection, PyEaseFPR, PyTwoTowerFPR, RecommendedPage, RecommendedRow};
 
     #[pymodule_export]
     use super::recommend;

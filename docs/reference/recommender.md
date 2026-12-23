@@ -2,8 +2,8 @@
 
 ::: full_page_recommender.recommend
 
-::: full_page_recommender.PyCollection
+::: full_page_recommender.Collection
 
-::: full_page_recommender.PyEaseFPR
+::: full_page_recommender.EaseRecommender
 
-::: full_page_recommender.PyTwoTowerFPR
+::: full_page_recommender.TwoTowerRecommender

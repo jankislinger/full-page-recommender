@@ -4,7 +4,7 @@ use std::cmp::Ordering;
 use std::str::FromStr;
 use std::sync::Arc;
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, PartialEq)]
 pub struct Collection {
     scores: Arc<[f64]>,
     items: Arc<[usize]>,
@@ -22,6 +22,18 @@ impl Collection {
 
     pub fn iter_items(&self) -> Iter<'_, usize> {
         self.items.iter()
+    }
+
+    pub(crate) fn scores(&self) -> &[f64] {
+        &self.scores
+    }
+
+    pub(crate) fn items(&self) -> &[usize] {
+        &self.items
+    }
+
+    pub(crate) fn is_sorted(&self) -> bool {
+        self.is_sorted
     }
 
     #[allow(dead_code)]

@@ -1,5 +1,5 @@
 # Models
 
-::: full_page_recommender.models
-    options:
-        show_root_heading: false
+::: full_page_recommender.RecommendedPage
+
+::: full_page_recommender.RecommendedRow

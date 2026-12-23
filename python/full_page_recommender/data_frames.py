@@ -4,7 +4,7 @@ from typing import Any
 
 import polars as pl
 
-from full_page_recommender import PyCollection, recommend
+from full_page_recommender import Collection, recommend
 
 
 def recommend_frames_2(
@@ -81,7 +81,7 @@ def recommend_frames_2(
     recommendations = recommend(py_collections, position_mask, num_rows, **kwargs)
     return (
         pl.DataFrame(
-            [(r.collection_index, r.items) for r in recommendations.rows],
+            [(r.collection_index, list(r.items)) for r in recommendations.rows],
             schema=["collection_index", "item_ids"],
             orient="row",
         )
@@ -146,13 +146,13 @@ def recommend_frame(
         .sort("collection")
     )
     py_collections = [
-        PyCollection(row["score"], row["item"], row["is_sorted"])
+        Collection(row["score"], row["item"], row["is_sorted"])
         for row in collections.iter_rows(named=True)
     ]
     recommendations = recommend(py_collections, [0.8, 0.2], 1)
     return (
         pl.DataFrame(
-            [(r.collection_index, r.items) for r in recommendations.rows],
+            [(r.collection_index, list(r.items)) for r in recommendations.rows],
             schema=["collection", "items"],
             orient="row",
         )
@@ -162,7 +162,7 @@ def recommend_frame(
     )
 
 
-def into_collection_list(collections: pl.DataFrame) -> list[PyCollection]:
-    """Convert a grouped collections DataFrame into a list of PyCollection objects."""
+def into_collection_list(collections: pl.DataFrame) -> list[Collection]:
+    """Convert a grouped collections DataFrame into a list of Collection objects."""
     collections = collections.select("scores", "item_ids", "is_sorted")
-    return [PyCollection(*row) for row in collections.iter_rows()]
+    return [Collection(*row) for row in collections.iter_rows()]

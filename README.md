@@ -17,7 +17,7 @@ Movies"_ than in _"Post-Apocalyptic Movies"_ due to audience preferences.
 Scores can be derived from one or multiple recommendation models. For
 example, metadata-based models could handle _"Just Released"_ collections,
 while rating-based models fit others. FPR also includes built-in rankers for
-[EASE][ease-arxiv] (`PyEaseFPR`) and two-tower embeddings (`PyTwoTowerFPR`),
+[EASE][ease-arxiv] (`EaseRecommender`) and two-tower embeddings (`TwoTowerRecommender`),
 with plans to add tools for auto-generating collections using Node2Vec
 embeddings and nested clustering.
 
@@ -138,18 +138,19 @@ Otherwise, the workers could hang.
 Or use `recommend` directly from Python:
 
 ```python
-from full_page_recommender import PyCollection, recommend
+from full_page_recommender import Collection, recommend
 
 collections = [
-    PyCollection(scores=[0.5, 0.1], items=[1, 4]),
-    PyCollection(scores=[0.3, 0.2], items=[0, 2], is_sorted=True),
+    Collection(scores=[0.5, 0.1], items=[1, 4]),
+    Collection(scores=[0.3, 0.2], items=[0, 2], is_sorted=True),
 ]
 page = recommend(collections, position_mask=[0.8, 0.2], num_rows=1)
 print(page)
 # RecommendedPage(
-#     rows=[
-#         RecommendedRow(collection_index=0, items=[1, 4]),
-#     ]
+#     rows=(
+#         RecommendedRow(collection_index=0, items=(1, 4)),
+#     ),
+#     score=0.42,
 # )
 ```
 
