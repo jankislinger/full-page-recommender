@@ -13,6 +13,15 @@ pub mod models;
 pub mod ranker;
 mod recommender_state;
 
+fn check_temp_penalty(temp_penalty: f64) -> PyResult<()> {
+    if !temp_penalty.is_finite() || temp_penalty < 1.0 {
+        return Err(PyValueError::new_err(format!(
+            "temp_penalty must be a finite number of at least 1, got {temp_penalty}"
+        )));
+    }
+    Ok(())
+}
+
 fn into_recommended_page(
     py: Python<'_>,
     rows: Vec<(usize, Vec<usize>)>,
@@ -272,9 +281,9 @@ impl PyCollection {
 ///     position_mask (list[float]): Weight of each column position. Its length
 ///         is the maximum number of items in a row.
 ///     num_rows (int): Maximum number of rows to recommend.
-///     temp_penalty (float): Factor applied to the score of an item for each unit
+///     temp_penalty (float): Number the score of an item is divided by for each unit
 ///         of its temperature, which rises by its `position_mask` weight when shown.
-///         Use 1.0 to disable.
+///         Higher values penalize repetition more. Use 1.0 to disable.
 ///     cooling_factor (float): Factor by which item temperatures are multiplied
 ///         after each row. Lower values make the penalty fade faster.
 ///     beam_width (int): Number of best partial pages kept after each row. Use 1
@@ -285,7 +294,8 @@ impl PyCollection {
 ///     RecommendedPage: Recommended page containing ordered rows.
 ///
 /// Raises:
-///     ValueError: If `beam_width` is zero.
+///     ValueError: If `beam_width` is zero or `temp_penalty` is not a finite number
+///         of at least 1.
 ///
 /// Examples:
 ///     >>> collections = [
@@ -300,7 +310,7 @@ impl PyCollection {
 ///         score=0.42,
 ///     )
 #[pyfunction]
-#[pyo3(signature = (collections, position_mask, num_rows, *, temp_penalty=0.1, cooling_factor=0.85, beam_width=1))]
+#[pyo3(signature = (collections, position_mask, num_rows, *, temp_penalty=10.0, cooling_factor=0.85, beam_width=1))]
 fn recommend(
     py: Python<'_>,
     collections: Vec<PyRef<PyCollection>>,
@@ -313,6 +323,7 @@ fn recommend(
     if beam_width == 0 {
         return Err(PyValueError::new_err("beam_width must be at least 1"));
     }
+    check_temp_penalty(temp_penalty)?;
     // TODO: do it without cloning Collection
     let collections: Vec<Collection> = collections.iter().map(|c| (c.inner).clone()).collect();
     let (rows, score) = py.detach(|| {
@@ -380,11 +391,14 @@ impl EaseFPR {
 ///     position_mask (list[float]): Weight of each column position. Its length
 ///         is the maximum number of items in a row.
 ///     num_rows (int): Maximum number of rows to recommend.
-///     temp_penalty (float): Factor applied to the score of an item for each unit
+///     temp_penalty (float): Number the score of an item is divided by for each unit
 ///         of its temperature, which rises by its `position_mask` weight when shown.
-///         Use 1.0 to disable.
+///         Higher values penalize repetition more. Use 1.0 to disable.
 ///     cooling_factor (float): Factor by which item temperatures are multiplied
 ///         after each row. Lower values make the penalty fade faster.
+///
+/// Raises:
+///     ValueError: If `temp_penalty` is not a finite number of at least 1.
 ///
 /// Examples:
 ///     >>> fpr = EaseRecommender(
@@ -392,7 +406,7 @@ impl EaseFPR {
 ///     ...     items_in_collections=[[0, 1]],
 ///     ...     position_mask=[0.8, 0.2],
 ///     ...     num_rows=1,
-///     ...     temp_penalty=0.1,
+///     ...     temp_penalty=10.0,
 ///     ...     cooling_factor=0.85,
 ///     ... )
 #[pyclass(name = "EaseRecommender", module = "full_page_recommender", frozen)]
@@ -412,7 +426,8 @@ impl PyEaseFPR {
         num_rows: usize,
         temp_penalty: f64,
         cooling_factor: f64,
-    ) -> Self {
+    ) -> PyResult<Self> {
+        check_temp_penalty(temp_penalty)?;
         let inner = EaseFPR::new(
             ease_mat,
             items_in_collections,
@@ -421,9 +436,9 @@ impl PyEaseFPR {
             temp_penalty,
             cooling_factor,
         );
-        Self {
+        Ok(Self {
             inner: Arc::new(inner),
-        }
+        })
     }
 
     /// Recommend a page for a user based on their item history.
@@ -516,11 +531,14 @@ impl TwoTowerFPR {
 ///     position_mask (list[float]): Weight of each column position. Its length
 ///         is the maximum number of items in a row.
 ///     num_rows (int): Maximum number of rows to recommend.
-///     temp_penalty (float): Factor applied to the score of an item for each unit
+///     temp_penalty (float): Number the score of an item is divided by for each unit
 ///         of its temperature, which rises by its `position_mask` weight when shown.
-///         Use 1.0 to disable.
+///         Higher values penalize repetition more. Use 1.0 to disable.
 ///     cooling_factor (float): Factor by which item temperatures are multiplied
 ///         after each row. Lower values make the penalty fade faster.
+///
+/// Raises:
+///     ValueError: If `temp_penalty` is not a finite number of at least 1.
 ///
 /// Examples:
 ///     >>> fpr = TwoTowerRecommender(
@@ -528,7 +546,7 @@ impl TwoTowerFPR {
 ///     ...     items_in_collections=[[0, 1]],
 ///     ...     position_mask=[0.8, 0.2],
 ///     ...     num_rows=1,
-///     ...     temp_penalty=0.1,
+///     ...     temp_penalty=10.0,
 ///     ...     cooling_factor=0.85,
 ///     ... )
 #[pyclass(name = "TwoTowerRecommender", module = "full_page_recommender", frozen)]
@@ -547,7 +565,8 @@ impl PyTwoTowerFPR {
         num_rows: usize,
         temp_penalty: f64,
         cooling_factor: f64,
-    ) -> Self {
+    ) -> PyResult<Self> {
+        check_temp_penalty(temp_penalty)?;
         let inner = TwoTowerFPR::new(
             embeddings,
             items_in_collections,
@@ -556,9 +575,9 @@ impl PyTwoTowerFPR {
             temp_penalty,
             cooling_factor,
         );
-        Self {
+        Ok(Self {
             inner: Arc::new(inner),
-        }
+        })
     }
 
     /// Recommend a page for a user based on their embedding.

@@ -16,7 +16,7 @@ Note:
     for benchmarking.
 
 Results:
-    Elapsed: 29.3 ms (median of 5 runs, range 28.3-31.0 ms), release build.
+    Elapsed: 6.5 ms (median of 100 runs, range 6.0-11.4 ms), release build.
 
     Measured on 2026-12-23 with:
         - CPU: Apple M4 Pro (12 cores)
@@ -37,6 +37,9 @@ NUM_ROWS = 250
 NUM_ITEMS_ROW = 48
 SORTED_RATIO = 0.05
 POSITION_DECAY = 0.8
+# Items heat up by their position weight, which is 0.2 for the first position, so
+# this divides the score of an item just shown first by 100_000 ** 0.2 = 10.
+TEMP_PENALTY = 100_000
 RANDOM_SEED = 42
 
 
@@ -57,7 +60,12 @@ def main() -> None:
     ]
 
     start_time = time.time()
-    page = recommend(collections, position_mask, num_rows=NUM_ROWS)
+    page = recommend(
+        collections,
+        position_mask,
+        num_rows=NUM_ROWS,
+        temp_penalty=TEMP_PENALTY,
+    )
     elapsed = time.time() - start_time
 
     for i, row in enumerate(page.rows):

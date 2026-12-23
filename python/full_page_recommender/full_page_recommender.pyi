@@ -71,7 +71,7 @@ def recommend(
     position_mask: list[float],
     num_rows: int,
     *,
-    temp_penalty: float = 0.1,
+    temp_penalty: float = 10.0,
     cooling_factor: float = 0.85,
     beam_width: int = 1,
 ) -> RecommendedPage: ...

@@ -175,6 +175,38 @@ class TestRecommend(unittest.TestCase):
         with self.assertRaises(ValueError):
             recommend([Collection([0.5], [0])], [1.0], 1, beam_width=0)
 
+    def test_temp_penalty(self):
+        """Test that the score is divided by the penalty per unit of temperature."""
+        collections = [Collection([1.0], [0]), Collection([0.8], [0])]
+        for penalty in [1.0, 4.0, 10.0]:
+            page = recommend(
+                collections, [0.5], 2, temp_penalty=penalty, cooling_factor=1.0
+            )
+            expected = 0.5 + 0.5 * 0.8 / penalty**0.5 / 2
+            self.assertAlmostEqual(page.score, expected)
+
+    def test_default_temp_penalty(self):
+        """Test that the score is divided by ten per unit of temperature by default."""
+        collections = [Collection([1.0], [0]), Collection([0.8], [0])]
+        page = recommend(collections, [0.5], 2, cooling_factor=1.0)
+        self.assertAlmostEqual(page.score, 0.5 + 0.5 * 0.8 / 10**0.5 / 2)
+
+    def test_invalid_temp_penalty(self):
+        """Test that penalties that would not reduce the score are rejected."""
+        for penalty in [0.1, 0.0, -1.0, float("nan"), float("inf")]:
+            with self.assertRaisesRegex(ValueError, "temp_penalty"):
+                recommend([Collection([0.5], [0])], [1.0], 1, temp_penalty=penalty)
+            for recommender in [EaseRecommender, TwoTowerRecommender]:
+                with self.assertRaisesRegex(ValueError, "temp_penalty"):
+                    recommender(
+                        [[0.0]],
+                        [[0]],
+                        [1.0],
+                        num_rows=1,
+                        temp_penalty=penalty,
+                        cooling_factor=1.0,
+                    )
+
 
 class TestEaseRecommender(unittest.TestCase):
     """Tests for EaseRecommender."""
@@ -234,7 +266,7 @@ class TestEaseRecommender(unittest.TestCase):
             items_in_collections,
             position_mask,
             num_rows=num_rows,
-            temp_penalty=0.7,
+            temp_penalty=1 / 0.7,
             cooling_factor=0.2,
         )
         start = time.time()

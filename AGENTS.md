@@ -1,0 +1,1 @@
+- Run `make check` before committing changes

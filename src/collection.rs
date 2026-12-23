@@ -122,7 +122,7 @@ fn dedupe_scores(
         .zip(items.iter())
         .map(|(&score, &i)| match item_temps[i] {
             0.0 => score,
-            temp => score * temp_penalty.powf(temp),
+            temp => score / temp_penalty.powf(temp),
         })
         .collect()
 }
@@ -138,7 +138,7 @@ mod tests {
     #[test]
     fn test_item_selection() {
         let col = Collection::new(&[0.3, 0.5, 0.1, 0.9], &[3, 5, 8, 13], false);
-        let items = col.recommend_indices(&[0.0; 14], 2, 0.5);
+        let items = col.recommend_indices(&[0.0; 14], 2, 2.0);
         assert_eq!(items, vec![13, 5]);
     }
 

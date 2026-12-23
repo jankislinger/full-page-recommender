@@ -47,8 +47,8 @@ fn bench_ease_fpr(b: &mut Bencher) {
         items_in_collections,
         position_mask,
         num_rows,
-        0.7, // temp_penalty
-        0.2, // cooling_factor
+        1.0 / 0.7, // temp_penalty
+        0.2,       // cooling_factor
     );
 
     let history = vec![0];

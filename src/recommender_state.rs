@@ -332,7 +332,7 @@ mod tests {
             ],
             vec![0.6, 0.3, 0.1],
         );
-        let (collection_idx, items, row_score) = state.emit_recommendation(0.1, 0.0).unwrap();
+        let (collection_idx, items, row_score) = state.emit_recommendation(10.0, 0.0).unwrap();
         assert_eq!(collection_idx, 1);
         assert_eq!(&items, &[3, 2, 1]);
         assert!((row_score - (0.9 * 0.6 + 0.5 * 0.3 + 0.2 * 0.1)).abs() < 1e-12);
@@ -345,7 +345,7 @@ mod tests {
             &vec![Collection::new(&[0.1, 0.9, 0.4], &coll_items, true)],
             vec![0.6, 0.3, 0.1],
         );
-        let (_, recom_items, row_score) = state.emit_recommendation(0.1, 0.0).unwrap();
+        let (_, recom_items, row_score) = state.emit_recommendation(10.0, 0.0).unwrap();
         assert_eq!(&recom_items, &coll_items);
         assert!((row_score - (0.1 * 0.6 + 0.9 * 0.3 + 0.4 * 0.1)).abs() < 1e-12);
     }
@@ -360,7 +360,7 @@ mod tests {
             ],
             vec![0.6, 0.3, 0.1],
         );
-        let (rows, score) = state.recommend_page(3, 0.1, 0.85);
+        let (rows, score) = state.recommend_page(3, 10.0, 0.85);
         let expected = vec![(0, vec![0, 1, 2]), (2, vec![5, 6, 7]), (1, vec![3, 4, 0])];
         assert_eq!(&rows, &expected);
 
@@ -377,7 +377,7 @@ mod tests {
             &[Collection::new(&[0.9, 0.5, 0.1], &[0, 1, 2], false)],
             vec![0.6, 0.3, 0.1],
         );
-        state.emit_recommendation(0.1, 0.5).unwrap();
+        state.emit_recommendation(10.0, 0.5).unwrap();
         assert_eq!(state.item_temps, vec![0.6, 0.3, 0.1]);
 
         heat_items(&mut state.item_temps, &[2, 0], &[0.6, 0.3, 0.1], 0.5);
@@ -415,8 +415,8 @@ mod tests {
             if used.contains(&i) {
                 continue;
             }
-            let row_score = coll.score(item_temps, position_mask, 0.1) / (1.0 + used.len() as f64);
-            let items = coll.recommend_indices(item_temps, position_mask.len(), 0.1);
+            let row_score = coll.score(item_temps, position_mask, 10.0) / (1.0 + used.len() as f64);
+            let items = coll.recommend_indices(item_temps, position_mask.len(), 10.0);
             let mut next_temps: Vec<f64> = item_temps.iter().map(|t| t * 0.85).collect();
             for (item, &weight) in items.into_iter().zip(position_mask.iter()) {
                 next_temps[item] += weight;
@@ -440,14 +440,14 @@ mod tests {
         let position_mask = vec![0.5, 0.5];
 
         let mut state = RecommenderState::new(&collections, position_mask.clone());
-        let (greedy_rows, greedy_score) = state.recommend_page(2, 0.1, 1.0);
+        let (greedy_rows, greedy_score) = state.recommend_page(2, 10.0, 1.0);
         assert_eq!(greedy_rows[0].0, 0);
         // Row 0: 1.0; Row 1: (0.9*0.5 + (0.9 * 0.1^0.5)*0.5) / 2
         let expected_greedy = 1.0 + (0.9 * 0.5 + (0.9 * 0.1_f64.powf(0.5)) * 0.5) / 2.0;
         assert!((greedy_score - expected_greedy).abs() < 1e-12);
 
         let state = RecommenderState::new(&collections, position_mask);
-        let (rows, score) = state.recommend_page_beam(2, 0.1, 1.0, 2);
+        let (rows, score) = state.recommend_page_beam(2, 10.0, 1.0, 2);
         assert_eq!(rows, vec![(1, vec![0, 2]), (2, vec![1, 3])]);
         // Row 0: 0.9; Row 1: 0.9 / 2
         assert!((score - 1.35).abs() < 1e-12);
@@ -457,8 +457,8 @@ mod tests {
     fn beam_search_with_unit_width_is_greedy() {
         let collections = overlapping_collections(20);
         let mut state = RecommenderState::new(&collections, vec![0.6, 0.3, 0.1]);
-        let beam_page = state.recommend_page_beam(10, 0.1, 0.85, 1);
-        let greedy_page = state.recommend_page(10, 0.1, 0.85);
+        let beam_page = state.recommend_page_beam(10, 10.0, 0.85, 1);
+        let greedy_page = state.recommend_page(10, 10.0, 0.85);
         assert_eq!(beam_page, greedy_page);
     }
 
@@ -470,7 +470,7 @@ mod tests {
             brute_force_score(&collections, &position_mask, 4, &mut Vec::new(), &[0.0; 11]);
 
         let state = RecommenderState::new(&collections, position_mask);
-        let (rows, score) = state.recommend_page_beam(4, 0.1, 0.85, 1_000);
+        let (rows, score) = state.recommend_page_beam(4, 10.0, 0.85, 1_000);
         assert_eq!(rows.len(), 4);
         assert!((score - expected).abs() < 1e-12);
     }
@@ -486,7 +486,7 @@ mod tests {
             .unwrap();
         pool.install(|| {
             RecommenderState::new(collections, vec![0.6, 0.3, 0.1])
-                .recommend_page_beam(10, 0.1, 0.85, beam_width)
+                .recommend_page_beam(10, 10.0, 0.85, beam_width)
         })
     }
 
@@ -516,7 +516,7 @@ mod tests {
     #[test]
     fn beam_search_with_more_rows_than_collections() {
         let state = RecommenderState::new(&overlapping_collections(3), vec![0.6, 0.3, 0.1]);
-        let (rows, _) = state.recommend_page_beam(10, 0.1, 0.85, 2);
+        let (rows, _) = state.recommend_page_beam(10, 10.0, 0.85, 2);
         let mut indices: Vec<usize> = rows.iter().map(|&(i, _)| i).collect();
         indices.sort();
         assert_eq!(indices, vec![0, 1, 2]);
