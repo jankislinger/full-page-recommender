@@ -24,19 +24,62 @@ pub trait Ranker {
 
 pub struct CollectionDefinition {
     items: Arc<[usize]>,
+    weights: Option<Arc<[f64]>>,
+    collection_score: f64,
     is_sorted: bool,
 }
 
 impl CollectionDefinition {
     pub fn new(items: &[usize], is_sorted: bool) -> Self {
         let items = Arc::from(items);
-        Self { items, is_sorted }
+        Self {
+            items,
+            weights: None,
+            collection_score: 1.0,
+            is_sorted,
+        }
+    }
+
+    pub fn with_weights(
+        items: &[usize],
+        affinities: Option<&[f64]>,
+        collection_score: f64,
+        is_sorted: bool,
+    ) -> Self {
+        let weights = affinities.map(|affs| {
+            assert_eq!(
+                affs.len(),
+                items.len(),
+                "affinities and items must have the same length"
+            );
+            let combined: Vec<f64> = affs.iter().map(|&a| a * collection_score).collect();
+            Arc::from(combined)
+        });
+        Self {
+            items: Arc::from(items),
+            weights,
+            collection_score,
+            is_sorted,
+        }
     }
 }
 
 impl CollectionDefinition {
     fn as_collection(&self, scores: &[f64]) -> Collection {
-        let scores: Vec<f64> = self.items.iter().map(|&i| scores[i]).collect();
+        let scores: Vec<f64> = if let Some(weights) = &self.weights {
+            self.items
+                .iter()
+                .zip(weights.iter())
+                .map(|(&i, &w)| scores[i] * w)
+                .collect()
+        } else if self.collection_score != 1.0 {
+            self.items
+                .iter()
+                .map(|&i| scores[i] * self.collection_score)
+                .collect()
+        } else {
+            self.items.iter().map(|&i| scores[i]).collect()
+        };
         Collection::new(&scores, &self.items, self.is_sorted)
     }
 }
@@ -79,5 +122,41 @@ mod tests {
         assert_eq!(recommendations[0].0, 2);
         assert_eq!(recommendations[0].1, vec![9, 8]);
         assert!((score - (0.9 * 0.8 + 0.8 * 0.2)).abs() < 1e-12);
+    }
+
+    #[test]
+    fn test_collection_definition_with_affinities() {
+        let ranker = LinearRanker { num_items: 10 };
+        // Item 9 has score 0.9, item 8 has 0.8, item 7 has 0.7.
+        // With affinities [1.0, 1.0, 0.5], effective scores are [0.7, 0.8, 0.45].
+        let collections = vec![CollectionDefinition::with_weights(
+            &[7, 8, 9],
+            Some(&[1.0, 1.0, 0.5]),
+            1.0,
+            false,
+        )];
+        let position_mask = vec![0.8, 0.2];
+        let (recommendations, score) =
+            ranker.recommend_page(&(), &collections, &position_mask, 1, 1.0, 1.0);
+        assert_eq!(recommendations, vec![(0, vec![8, 7])]);
+        assert!((score - (0.8 * 0.8 + 0.7 * 0.2)).abs() < 1e-12);
+    }
+
+    #[test]
+    fn test_collection_definition_with_collection_score_and_affinities() {
+        let ranker = LinearRanker { num_items: 10 };
+        let collections = vec![
+            // Base scores [0.1, 0.2], collection_score = 10.0 -> [1.0, 2.0]
+            CollectionDefinition::with_weights(&[1, 2], None, 10.0, false),
+            // Base scores [0.8, 0.9], affinities [1.0, 0.5], collection_score = 2.0 -> [1.6, 0.9]
+            CollectionDefinition::with_weights(&[8, 9], Some(&[1.0, 0.5]), 2.0, false),
+        ];
+        let position_mask = vec![0.8, 0.2];
+        let (recommendations, score) =
+            ranker.recommend_page(&(), &collections, &position_mask, 2, 1.0, 1.0);
+        assert_eq!(recommendations, vec![(0, vec![2, 1]), (1, vec![8, 9])]);
+        let row0 = 2.0 * 0.8 + 1.0 * 0.2;
+        let row1 = (1.6 * 0.8 + 0.9 * 0.2) / 2.0;
+        assert!((score - (row0 + row1)).abs() < 1e-12);
     }
 }

@@ -50,6 +50,8 @@ class EaseRecommender:
         num_rows: int,
         temp_penalty: float,
         cooling_factor: float,
+        item_affinities: list[list[float]] | None = None,
+        collection_scores: list[float] | None = None,
     ) -> None: ...
     def recommend(self, history: list[int]) -> RecommendedPage: ...
 
@@ -63,6 +65,8 @@ class TwoTowerRecommender:
         num_rows: int,
         temp_penalty: float,
         cooling_factor: float,
+        item_affinities: list[list[float]] | None = None,
+        collection_scores: list[float] | None = None,
     ) -> None: ...
     def recommend(self, user_embedding: list[float]) -> RecommendedPage: ...
 

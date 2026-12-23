@@ -319,5 +319,252 @@ class TestTwoTowerRecommender(unittest.TestCase):
         self.assertAlmostEqual(recommendations.score, 1.85)
 
 
+class TestRecommenderWeights(unittest.TestCase):
+    """Tests for item_affinities and collection_scores on recommenders."""
+
+    def setUp(self):
+        """Set up shared fixtures for EASE and TwoTower recommenders."""
+        # For history=[0]: EASE scores are [-1e9, 0.2, 0.9, 0.1]
+        self.ease_mat = [
+            [0.0, 0.2, 0.9, 0.1],
+            [0.2, 0.0, 0.2, 0.1],
+            [0.3, 0.2, 0.0, 0.1],
+            [0.1, 0.2, 0.3, 0.0],
+        ]
+        # For user_embedding=[1.0, 1.0]: TwoTower scores are [0.2, 0.7, 1.4, 0.3]
+        self.embeddings = [
+            [0.1, 0.1],
+            [0.5, 0.2],
+            [0.9, 0.5],
+            [0.2, 0.1],
+        ]
+        self.items_in_collections = [
+            [0, 1],
+            [1, 2],
+            [1, 3],
+            [2, 3],
+        ]
+        self.position_mask = [0.8, 0.2]
+
+    def test_unit_weights_match_defaults(self):
+        """Test that explicit 1.0 affinities and collection scores match defaults."""
+        unit_affinities = [[1.0, 1.0] for _ in self.items_in_collections]
+        unit_collection_scores = [1.0] * len(self.items_in_collections)
+
+        ease_default = EaseRecommender(
+            self.ease_mat,
+            self.items_in_collections,
+            self.position_mask,
+            num_rows=2,
+            temp_penalty=1.0,
+            cooling_factor=1.0,
+        )
+        ease_weighted = EaseRecommender(
+            self.ease_mat,
+            self.items_in_collections,
+            self.position_mask,
+            num_rows=2,
+            temp_penalty=1.0,
+            cooling_factor=1.0,
+            item_affinities=unit_affinities,
+            collection_scores=unit_collection_scores,
+        )
+        self.assertEqual(ease_default.recommend([0]), ease_weighted.recommend([0]))
+
+        tt_default = TwoTowerRecommender(
+            self.embeddings,
+            self.items_in_collections,
+            self.position_mask,
+            num_rows=2,
+            temp_penalty=1.0,
+            cooling_factor=1.0,
+        )
+        tt_weighted = TwoTowerRecommender(
+            self.embeddings,
+            self.items_in_collections,
+            self.position_mask,
+            num_rows=2,
+            temp_penalty=1.0,
+            cooling_factor=1.0,
+            item_affinities=unit_affinities,
+            collection_scores=unit_collection_scores,
+        )
+        self.assertEqual(
+            tt_default.recommend([1.0, 1.0]), tt_weighted.recommend([1.0, 1.0])
+        )
+
+    def test_item_affinities_ease(self):
+        """Test item_affinities scaling and reordering in EaseRecommender."""
+        # Collection 1 [1, 2]: base [0.2, 0.9] * [1.0, 0.1] = [0.2, 0.09] -> [1, 2]
+        # Collection 3 [2, 3]: base [0.9, 0.1] * [0.5, 1.0] = [0.45, 0.1] -> [2, 3]
+        affinities = [
+            [1.0, 1.0],
+            [1.0, 0.1],
+            [1.0, 1.0],
+            [0.5, 1.0],
+        ]
+        fpr = EaseRecommender(
+            self.ease_mat,
+            self.items_in_collections,
+            self.position_mask,
+            num_rows=2,
+            temp_penalty=1.0,
+            cooling_factor=1.0,
+            item_affinities=affinities,
+        )
+        page = fpr.recommend(history=[0])
+        # Coll 3: 0.45*0.8 + 0.1*0.2 = 0.38
+        # Coll 2: 0.2*0.8 + 0.1*0.2 = 0.18
+        # Coll 1: 0.2*0.8 + 0.09*0.2 = 0.178
+        self.assertEqual(
+            page.rows,
+            (
+                RecommendedRow(collection_index=3, items=[2, 3]),
+                RecommendedRow(collection_index=2, items=[1, 3]),
+            ),
+        )
+        self.assertAlmostEqual(page.score, 0.38 + 0.18 / 2)
+
+    def test_item_affinities_two_tower(self):
+        """Test item_affinities scaling and reordering in TwoTowerRecommender."""
+        # Base scores: [0.2, 0.7, 1.4, 0.3]
+        # Coll 1 [1, 2] * [1.0, 0.2] -> [0.7, 0.28] -> [1, 2], row = 0.616
+        # Coll 3 [2, 3] * [0.1, 1.0] -> [0.14, 0.3] -> [3, 2], row = 0.268
+        # Coll 2 [1, 3] * [1.0, 1.0] -> [0.7, 0.3] -> [1, 3], row = 0.62
+        affinities = [
+            [1.0, 1.0],
+            [1.0, 0.2],
+            [1.0, 1.0],
+            [0.1, 1.0],
+        ]
+        fpr = TwoTowerRecommender(
+            self.embeddings,
+            self.items_in_collections,
+            self.position_mask,
+            num_rows=2,
+            temp_penalty=1.0,
+            cooling_factor=1.0,
+            item_affinities=affinities,
+        )
+        page = fpr.recommend(user_embedding=[1.0, 1.0])
+        self.assertEqual(
+            page.rows,
+            (
+                RecommendedRow(collection_index=2, items=[1, 3]),
+                RecommendedRow(collection_index=1, items=[1, 2]),
+            ),
+        )
+        self.assertAlmostEqual(page.score, 0.62 + 0.616 / 2)
+
+    def test_collection_scores_and_combined_weights(self):
+        """Test collection_scores alone and combined with item_affinities."""
+        # TwoTower base scores: [0.2, 0.7, 1.4, 0.3]
+        # Boost collection 2 ([1, 3], base row=0.62) by 10.0 -> 6.2
+        # Boost collection 0 ([0, 1], base row=0.7*0.8 + 0.2*0.2 = 0.6) by 5.0 -> 3.0
+        fpr = TwoTowerRecommender(
+            self.embeddings,
+            self.items_in_collections,
+            self.position_mask,
+            num_rows=2,
+            temp_penalty=1.0,
+            cooling_factor=1.0,
+            collection_scores=[5.0, 1.0, 10.0, 1.0],
+        )
+        page = fpr.recommend(user_embedding=[1.0, 1.0])
+        self.assertEqual(
+            page.rows,
+            (
+                RecommendedRow(collection_index=2, items=[1, 3]),
+                RecommendedRow(collection_index=0, items=[1, 0]),
+            ),
+        )
+        self.assertAlmostEqual(page.score, 6.2 + 3.0 / 2)
+
+        # Combine with item_affinities on coll 2:
+        # [0.5, 1.0] -> [0.35, 0.3] * 10.0 = [3.5, 3.0]
+        # Row 0 (coll 2): 3.5*0.8 + 3.0*0.2 = 3.4
+        # Row 1 (coll 0): 3.0 / 2 = 1.5
+        fpr_combined = TwoTowerRecommender(
+            self.embeddings,
+            self.items_in_collections,
+            self.position_mask,
+            num_rows=2,
+            temp_penalty=1.0,
+            cooling_factor=1.0,
+            item_affinities=[[1.0, 1.0], [1.0, 1.0], [0.5, 1.0], [1.0, 1.0]],
+            collection_scores=[5.0, 1.0, 10.0, 1.0],
+        )
+        page_combined = fpr_combined.recommend(user_embedding=[1.0, 1.0])
+        self.assertEqual(
+            page_combined.rows,
+            (
+                RecommendedRow(collection_index=2, items=[1, 3]),
+                RecommendedRow(collection_index=0, items=[1, 0]),
+            ),
+        )
+        self.assertAlmostEqual(page_combined.score, 3.4 + 3.0 / 2)
+
+    def test_invalid_weights_raise_value_error(self):
+        """Test that invalid item_affinities and collection_scores are rejected."""
+        for cls in [EaseRecommender, TwoTowerRecommender]:
+            # Outer length mismatch
+            with self.assertRaisesRegex(ValueError, "item_affinities"):
+                cls(
+                    [[0.0]],
+                    [[0]],
+                    [1.0],
+                    num_rows=1,
+                    temp_penalty=1.0,
+                    cooling_factor=1.0,
+                    item_affinities=[[1.0], [1.0]],
+                )
+            # Inner length mismatch
+            with self.assertRaisesRegex(ValueError, "item_affinities"):
+                cls(
+                    [[0.0]],
+                    [[0]],
+                    [1.0],
+                    num_rows=1,
+                    temp_penalty=1.0,
+                    cooling_factor=1.0,
+                    item_affinities=[[1.0, 0.5]],
+                )
+            # Out-of-range or non-finite affinities
+            for bad_affinity in [0.0, -0.5, 1.1, float("nan"), float("inf")]:
+                with self.assertRaisesRegex(ValueError, "item_affinities"):
+                    cls(
+                        [[0.0]],
+                        [[0]],
+                        [1.0],
+                        num_rows=1,
+                        temp_penalty=1.0,
+                        cooling_factor=1.0,
+                        item_affinities=[[bad_affinity]],
+                    )
+            # Collection scores length mismatch
+            with self.assertRaisesRegex(ValueError, "collection_scores"):
+                cls(
+                    [[0.0]],
+                    [[0]],
+                    [1.0],
+                    num_rows=1,
+                    temp_penalty=1.0,
+                    cooling_factor=1.0,
+                    collection_scores=[1.0, 2.0],
+                )
+            # Non-positive or non-finite collection scores
+            for bad_score in [0.0, -1.0, float("nan"), float("inf")]:
+                with self.assertRaisesRegex(ValueError, "collection_scores"):
+                    cls(
+                        [[0.0]],
+                        [[0]],
+                        [1.0],
+                        num_rows=1,
+                        temp_penalty=1.0,
+                        cooling_factor=1.0,
+                        collection_scores=[bad_score],
+                    )
+
+
 if __name__ == "__main__":
     unittest.main()

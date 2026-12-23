@@ -2,7 +2,7 @@
 
 extern crate test;
 
-use full_page_recommender::EaseFPR;
+use full_page_recommender::{EaseFPR, RecommenderConfig};
 use rand::prelude::IndexedRandom;
 use rand::Rng;
 use test::Bencher;
@@ -42,14 +42,13 @@ fn bench_ease_fpr(b: &mut Bencher) {
         .collect();
 
     let position_mask = vec![0.8, 0.2];
-    let fpr = EaseFPR::new(
-        ease_mat,
-        items_in_collections,
+    let config = RecommenderConfig {
         position_mask,
         num_rows,
-        1.0 / 0.7, // temp_penalty
-        0.2,       // cooling_factor
-    );
+        temp_penalty: 1.0 / 0.7,
+        cooling_factor: 0.2,
+    };
+    let fpr = EaseFPR::new(ease_mat, items_in_collections, config, None, None);
 
     let history = vec![0];
 

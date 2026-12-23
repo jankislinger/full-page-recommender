@@ -22,6 +22,70 @@ fn check_temp_penalty(temp_penalty: f64) -> PyResult<()> {
     Ok(())
 }
 
+fn build_collection_definitions(
+    items_in_collections: &[Vec<usize>],
+    item_affinities: Option<&[Vec<f64>]>,
+    collection_scores: Option<&[f64]>,
+) -> PyResult<Vec<CollectionDefinition>> {
+    if let Some(affinities) = item_affinities {
+        if affinities.len() != items_in_collections.len() {
+            return Err(PyValueError::new_err(format!(
+                "item_affinities and items_in_collections must have the same length, got {} and {}",
+                affinities.len(),
+                items_in_collections.len()
+            )));
+        }
+        for (idx, (items, affs)) in items_in_collections
+            .iter()
+            .zip(affinities.iter())
+            .enumerate()
+        {
+            if affs.len() != items.len() {
+                return Err(PyValueError::new_err(format!(
+                    "item_affinities[{idx}] and items_in_collections[{idx}] must have the same length, got {} and {}",
+                    affs.len(),
+                    items.len()
+                )));
+            }
+            for &val in affs {
+                if !val.is_finite() || val <= 0.0 || val > 1.0 {
+                    return Err(PyValueError::new_err(format!(
+                        "item_affinities values must be finite numbers in (0, 1], got {val}"
+                    )));
+                }
+            }
+        }
+    }
+
+    if let Some(scores) = collection_scores {
+        if scores.len() != items_in_collections.len() {
+            return Err(PyValueError::new_err(format!(
+                "collection_scores and items_in_collections must have the same length, got {} and {}",
+                scores.len(),
+                items_in_collections.len()
+            )));
+        }
+        for &val in scores {
+            if !val.is_finite() || val <= 0.0 {
+                return Err(PyValueError::new_err(format!(
+                    "collection_scores values must be finite positive numbers, got {val}"
+                )));
+            }
+        }
+    }
+
+    let collections = items_in_collections
+        .iter()
+        .enumerate()
+        .map(|(i, items)| {
+            let affs = item_affinities.map(|a| a[i].as_slice());
+            let coll_score = collection_scores.map_or(1.0, |s| s[i]);
+            CollectionDefinition::with_weights(items, affs, coll_score, false)
+        })
+        .collect();
+    Ok(collections)
+}
+
 fn into_recommended_page(
     py: Python<'_>,
     rows: Vec<(usize, Vec<usize>)>,
@@ -337,36 +401,49 @@ fn recommend(
     into_recommended_page(py, rows, score)
 }
 
+pub struct RecommenderConfig {
+    pub position_mask: Vec<f64>,
+    pub num_rows: usize,
+    pub temp_penalty: f64,
+    pub cooling_factor: f64,
+}
+
 pub struct EaseFPR {
     ranker: EaseRanker,
     collections: Vec<CollectionDefinition>,
-    position_mask: Vec<f64>,
-    num_rows: usize,
-    temp_penalty: f64,
-    cooling_factor: f64,
+    config: RecommenderConfig,
 }
 
 impl EaseFPR {
     pub fn new(
         ease_mat: Vec<Vec<f64>>,
         items_in_collections: Vec<Vec<usize>>,
-        position_mask: Vec<f64>,
-        num_rows: usize,
-        temp_penalty: f64,
-        cooling_factor: f64,
+        config: RecommenderConfig,
+        item_affinities: Option<Vec<Vec<f64>>>,
+        collection_scores: Option<Vec<f64>>,
     ) -> Self {
-        let ranker = EaseRanker::new(ease_mat);
         let collections = items_in_collections
             .iter()
-            .map(|items| CollectionDefinition::new(items, false))
+            .enumerate()
+            .map(|(i, items)| {
+                let affs = item_affinities.as_ref().map(|a| a[i].as_slice());
+                let coll_score = collection_scores.as_ref().map_or(1.0, |s| s[i]);
+                CollectionDefinition::with_weights(items, affs, coll_score, false)
+            })
             .collect();
+        Self::from_collections(ease_mat, collections, config)
+    }
+
+    fn from_collections(
+        ease_mat: Vec<Vec<f64>>,
+        collections: Vec<CollectionDefinition>,
+        config: RecommenderConfig,
+    ) -> Self {
+        let ranker = EaseRanker::new(ease_mat);
         Self {
             ranker,
             collections,
-            position_mask,
-            num_rows,
-            temp_penalty,
-            cooling_factor,
+            config,
         }
     }
 
@@ -374,10 +451,10 @@ impl EaseFPR {
         self.ranker.recommend_page(
             history,
             &self.collections,
-            &self.position_mask,
-            self.num_rows,
-            self.temp_penalty,
-            self.cooling_factor,
+            &self.config.position_mask,
+            self.config.num_rows,
+            self.config.temp_penalty,
+            self.config.cooling_factor,
         )
     }
 }
@@ -396,9 +473,15 @@ impl EaseFPR {
 ///         Higher values penalize repetition more. Use 1.0 to disable.
 ///     cooling_factor (float): Factor by which item temperatures are multiplied
 ///         after each row. Lower values make the penalty fade faster.
+///     item_affinities (list[list[float]] | None): Optional per-item affinity weights
+///         in `(0, 1]` matching the shape of `items_in_collections`. Each item's
+///         personalization score is multiplied by its affinity within the collection.
+///     collection_scores (list[float] | None): Optional positive per-collection
+///         multipliers matching the length of `items_in_collections`.
 ///
 /// Raises:
-///     ValueError: If `temp_penalty` is not a finite number of at least 1.
+///     ValueError: If `temp_penalty` is not a finite number of at least 1, or if
+///         `item_affinities` or `collection_scores` have invalid shapes or values.
 ///
 /// Examples:
 ///     >>> fpr = EaseRecommender(
@@ -417,8 +500,8 @@ struct PyEaseFPR {
 #[pymethods]
 impl PyEaseFPR {
     #[new]
-    #[pyo3(signature = (ease_mat, items_in_collections, position_mask, *, num_rows, temp_penalty, cooling_factor)
-    )]
+    #[pyo3(signature = (ease_mat, items_in_collections, position_mask, *, num_rows, temp_penalty, cooling_factor, item_affinities=None, collection_scores=None))]
+    #[allow(clippy::too_many_arguments)]
     fn py_new(
         ease_mat: Vec<Vec<f64>>,
         items_in_collections: Vec<Vec<usize>>,
@@ -426,16 +509,22 @@ impl PyEaseFPR {
         num_rows: usize,
         temp_penalty: f64,
         cooling_factor: f64,
+        item_affinities: Option<Vec<Vec<f64>>>,
+        collection_scores: Option<Vec<f64>>,
     ) -> PyResult<Self> {
         check_temp_penalty(temp_penalty)?;
-        let inner = EaseFPR::new(
-            ease_mat,
-            items_in_collections,
+        let collections = build_collection_definitions(
+            &items_in_collections,
+            item_affinities.as_deref(),
+            collection_scores.as_deref(),
+        )?;
+        let config = RecommenderConfig {
             position_mask,
             num_rows,
             temp_penalty,
             cooling_factor,
-        );
+        };
+        let inner = EaseFPR::from_collections(ease_mat, collections, config);
         Ok(Self {
             inner: Arc::new(inner),
         })
@@ -481,33 +570,39 @@ impl PyEaseFPR {
 pub struct TwoTowerFPR {
     ranker: TwoTowerRanker,
     collections: Vec<CollectionDefinition>,
-    position_mask: Vec<f64>,
-    num_rows: usize,
-    temp_penalty: f64,
-    cooling_factor: f64,
+    config: RecommenderConfig,
 }
 
 impl TwoTowerFPR {
     pub fn new(
         embeddings: Vec<Vec<f64>>,
         items_in_collections: Vec<Vec<usize>>,
-        position_mask: Vec<f64>,
-        num_rows: usize,
-        temp_penalty: f64,
-        cooling_factor: f64,
+        config: RecommenderConfig,
+        item_affinities: Option<Vec<Vec<f64>>>,
+        collection_scores: Option<Vec<f64>>,
     ) -> Self {
-        let ranker = TwoTowerRanker::new(embeddings);
         let collections = items_in_collections
             .iter()
-            .map(|items| CollectionDefinition::new(items, false))
+            .enumerate()
+            .map(|(i, items)| {
+                let affs = item_affinities.as_ref().map(|a| a[i].as_slice());
+                let coll_score = collection_scores.as_ref().map_or(1.0, |s| s[i]);
+                CollectionDefinition::with_weights(items, affs, coll_score, false)
+            })
             .collect();
+        Self::from_collections(embeddings, collections, config)
+    }
+
+    fn from_collections(
+        embeddings: Vec<Vec<f64>>,
+        collections: Vec<CollectionDefinition>,
+        config: RecommenderConfig,
+    ) -> Self {
+        let ranker = TwoTowerRanker::new(embeddings);
         Self {
             ranker,
             collections,
-            position_mask,
-            num_rows,
-            temp_penalty,
-            cooling_factor,
+            config,
         }
     }
 
@@ -515,10 +610,10 @@ impl TwoTowerFPR {
         self.ranker.recommend_page(
             user_embedding,
             &self.collections,
-            &self.position_mask,
-            self.num_rows,
-            self.temp_penalty,
-            self.cooling_factor,
+            &self.config.position_mask,
+            self.config.num_rows,
+            self.config.temp_penalty,
+            self.config.cooling_factor,
         )
     }
 }
@@ -536,9 +631,15 @@ impl TwoTowerFPR {
 ///         Higher values penalize repetition more. Use 1.0 to disable.
 ///     cooling_factor (float): Factor by which item temperatures are multiplied
 ///         after each row. Lower values make the penalty fade faster.
+///     item_affinities (list[list[float]] | None): Optional per-item affinity weights
+///         in `(0, 1]` matching the shape of `items_in_collections`. Each item's
+///         personalization score is multiplied by its affinity within the collection.
+///     collection_scores (list[float] | None): Optional positive per-collection
+///         multipliers matching the length of `items_in_collections`.
 ///
 /// Raises:
-///     ValueError: If `temp_penalty` is not a finite number of at least 1.
+///     ValueError: If `temp_penalty` is not a finite number of at least 1, or if
+///         `item_affinities` or `collection_scores` have invalid shapes or values.
 ///
 /// Examples:
 ///     >>> fpr = TwoTowerRecommender(
@@ -557,7 +658,8 @@ struct PyTwoTowerFPR {
 #[pymethods]
 impl PyTwoTowerFPR {
     #[new]
-    #[pyo3(signature = (embeddings, items_in_collections, position_mask, *, num_rows, temp_penalty, cooling_factor))]
+    #[pyo3(signature = (embeddings, items_in_collections, position_mask, *, num_rows, temp_penalty, cooling_factor, item_affinities=None, collection_scores=None))]
+    #[allow(clippy::too_many_arguments)]
     fn py_new(
         embeddings: Vec<Vec<f64>>,
         items_in_collections: Vec<Vec<usize>>,
@@ -565,16 +667,22 @@ impl PyTwoTowerFPR {
         num_rows: usize,
         temp_penalty: f64,
         cooling_factor: f64,
+        item_affinities: Option<Vec<Vec<f64>>>,
+        collection_scores: Option<Vec<f64>>,
     ) -> PyResult<Self> {
         check_temp_penalty(temp_penalty)?;
-        let inner = TwoTowerFPR::new(
-            embeddings,
-            items_in_collections,
+        let collections = build_collection_definitions(
+            &items_in_collections,
+            item_affinities.as_deref(),
+            collection_scores.as_deref(),
+        )?;
+        let config = RecommenderConfig {
             position_mask,
             num_rows,
             temp_penalty,
             cooling_factor,
-        );
+        };
+        let inner = TwoTowerFPR::from_collections(embeddings, collections, config);
         Ok(Self {
             inner: Arc::new(inner),
         })
