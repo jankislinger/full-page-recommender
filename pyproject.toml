@@ -35,6 +35,7 @@ python-source = "python"
 
 [tool.pytest.ini_options]
 addopts = "--doctest-modules"
+doctest_optionflags = ["NUMBER"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B", "D"]

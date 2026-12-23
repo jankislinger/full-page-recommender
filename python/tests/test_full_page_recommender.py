@@ -44,6 +44,35 @@ class TestRecommend(unittest.TestCase):
         )
         self.assertAlmostEqual(recommendations.score, 0.5 * 0.8 + 0.1 * 0.2)
 
+    def test_recommend_beam_search(self):
+        """Test that a wider beam finds a better page than greedy selection."""
+        collections = [
+            PyCollection([1.0, 1.0], [0, 1]),
+            PyCollection([0.9, 0.9], [0, 2]),
+            PyCollection([0.9, 0.9], [1, 3]),
+        ]
+        page = recommend(
+            collections,
+            position_mask=[0.5, 0.5],
+            num_rows=2,
+            cooling_factor=1.0,
+            beam_width=2,
+        )
+        self.assertIsInstance(page, RecommendedPage)
+        self.assertEqual(
+            page.rows,
+            [
+                RecommendedRow(collection_index=1, items=[0, 2]),
+                RecommendedRow(collection_index=2, items=[1, 3]),
+            ],
+        )
+        self.assertAlmostEqual(page.score, 0.9 + 0.9 / 2)
+
+    def test_recommend_zero_beam_width(self):
+        """Test that zero beam width is rejected."""
+        with self.assertRaises(ValueError):
+            recommend([PyCollection([0.5], [0])], [1.0], 1, beam_width=0)
+
 
 class TestEaseFPR(unittest.TestCase):
     """Tests for PyEaseFPR."""

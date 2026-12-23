@@ -3,6 +3,7 @@ use crate::models::ease::EaseRanker;
 use crate::models::two_tower::TwoTowerRanker;
 use crate::ranker::{CollectionDefinition, Ranker};
 use crate::recommender_state::RecommenderState;
+use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
 use std::sync::Arc;
@@ -70,8 +71,9 @@ impl PyCollection {
 
 /// Recommend a full page of rows from scored collections.
 ///
-/// Rows are selected greedily and each collection is used at most once. Items
-/// already shown on the page are penalized to reduce repetition.
+/// Rows are selected by beam search (greedily by default) and each collection is
+/// used at most once. Items already shown on the page are penalized to reduce
+/// repetition.
 ///
 /// Args:
 ///     collections (list[PyCollection]): Candidate collections.
@@ -82,9 +84,15 @@ impl PyCollection {
 ///         of its temperature, which rises by one when shown. Use 1.0 to disable.
 ///     cooling_factor (float): Factor by which item temperatures are multiplied
 ///         after each row. Lower values make the penalty fade faster.
+///     beam_width (int): Number of best partial pages kept after each row. Use 1
+///         for greedy selection. Higher values are slower but usually find a page
+///         with a higher score.
 ///
 /// Returns:
 ///     RecommendedPage: Recommended page containing ordered rows.
+///
+/// Raises:
+///     ValueError: If `beam_width` is zero.
 ///
 /// Examples:
 ///     >>> collections = [
@@ -99,7 +107,7 @@ impl PyCollection {
 ///         score=0.42,
 ///     )
 #[pyfunction]
-#[pyo3(signature = (collections, position_mask, num_rows, *, temp_penalty=0.1, cooling_factor=0.85))]
+#[pyo3(signature = (collections, position_mask, num_rows, *, temp_penalty=0.1, cooling_factor=0.85, beam_width=1))]
 fn recommend(
     py: Python<'_>,
     collections: Vec<PyRef<PyCollection>>,
@@ -107,11 +115,19 @@ fn recommend(
     num_rows: usize,
     temp_penalty: f64,
     cooling_factor: f64,
+    beam_width: usize,
 ) -> PyResult<Py<PyAny>> {
+    if beam_width == 0 {
+        return Err(PyValueError::new_err("beam_width must be at least 1"));
+    }
     // TODO: do it without cloning Collection
     let collections: Vec<Collection> = collections.iter().map(|c| (c.inner).clone()).collect();
     let mut recommender_state = RecommenderState::new(&collections, position_mask);
-    let (rows, score) = recommender_state.recommend_page(num_rows, temp_penalty, cooling_factor);
+    let (rows, score) = if beam_width == 1 {
+        recommender_state.recommend_page(num_rows, temp_penalty, cooling_factor)
+    } else {
+        recommender_state.recommend_page_beam(num_rows, temp_penalty, cooling_factor, beam_width)
+    };
     into_recommended_page(py, rows, score)
 }
 

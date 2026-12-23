@@ -119,6 +119,14 @@ maturin develop --release
 uv run --no-sync python scripts/benchmark_recommend.py
 ```
 
+Rows are selected greedily by default. Set `beam_width` in `recommend` to keep
+multiple best partial pages after each row. Compare time and page score for
+different beam widths (with a release build):
+
+```shell
+uv run --no-sync python scripts/benchmark_beam_width.py
+```
+
 Or use `recommend` directly from Python:
 
 ```python

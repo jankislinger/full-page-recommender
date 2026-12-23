@@ -11,6 +11,22 @@ pub struct RecommenderState {
     item_temps: Vec<f64>,
 }
 
+/// Partially built page together with the state needed to extend it.
+#[derive(Clone)]
+struct Beam {
+    is_available: Vec<bool>,
+    item_temps: Vec<f64>,
+    rows: Vec<(usize, Arc<[usize]>)>,
+    score: f64,
+}
+
+/// Extension of the page at index `parent` by the collection at index `collection`.
+struct Candidate {
+    parent: usize,
+    collection: usize,
+    score: f64,
+}
+
 impl RecommenderState {
     pub fn new(collections: &[Collection], position_mask: Vec<f64>) -> Self {
         let num_items = guess_num_items(collections);
@@ -60,6 +76,119 @@ impl RecommenderState {
         (rows, page_score)
     }
 
+    /// Recommend a page using beam search.
+    ///
+    /// After each row, only the `beam_width` partial pages with the highest
+    /// cumulative score are kept. Returns the best page found.
+    pub fn recommend_page_beam(
+        &self,
+        num_rows: usize,
+        temp_penalty: f64,
+        cooling_factor: f64,
+        beam_width: usize,
+    ) -> (Vec<(usize, Vec<usize>)>, f64) {
+        assert!(beam_width > 0, "Beam width must be positive");
+
+        let mut beams = vec![Beam {
+            is_available: self.is_available.clone(),
+            item_temps: self.item_temps.clone(),
+            rows: Vec::new(),
+            score: 0.0,
+        }];
+        for row_idx in 0..num_rows {
+            let row_discount = 1.0 + row_idx as f64;
+            let candidates =
+                self.find_best_candidates(&beams, row_discount, temp_penalty, beam_width);
+            if candidates.is_empty() {
+                break;
+            }
+            beams = candidates
+                .iter()
+                .map(|c| self.extend_beam(&beams[c.parent], c, temp_penalty, cooling_factor))
+                .collect();
+        }
+
+        // Beams are ordered by score, the best one is always the first.
+        let best = beams.swap_remove(0);
+        let rows = best
+            .rows
+            .into_iter()
+            .map(|(coll_idx, items)| (coll_idx, items.to_vec()))
+            .collect();
+        (rows, best.score)
+    }
+
+    /// Find the best extensions across all beams, ordered by decreasing score.
+    ///
+    /// Ties are resolved by the order of beams and then the order of collections.
+    fn find_best_candidates(
+        &self,
+        beams: &[Beam],
+        row_discount: f64,
+        temp_penalty: f64,
+        beam_width: usize,
+    ) -> Vec<Candidate> {
+        let mut best: Vec<Candidate> = Vec::new();
+        for (parent, beam) in beams.iter().enumerate() {
+            for (i, coll) in self.collections.iter().enumerate() {
+                if !beam.is_available[i] {
+                    continue;
+                }
+
+                let threshold = if best.len() == beam_width {
+                    best.last().map(|c| c.score)
+                } else {
+                    None
+                };
+                let upper_bound = beam.score + self.max_scores[i] / row_discount;
+                if threshold.is_some_and(|t| t >= upper_bound) {
+                    break;
+                }
+
+                let row_score = coll.score(&beam.item_temps, &self.position_mask, temp_penalty);
+                let score = beam.score + row_score / row_discount;
+                if threshold.is_some_and(|t| t >= score) {
+                    continue;
+                }
+
+                if threshold.is_some() {
+                    best.pop();
+                }
+                let position = best.partition_point(|c| c.score >= score);
+                best.insert(
+                    position,
+                    Candidate {
+                        parent,
+                        collection: i,
+                        score,
+                    },
+                );
+            }
+        }
+        best
+    }
+
+    fn extend_beam(
+        &self,
+        parent: &Beam,
+        candidate: &Candidate,
+        temp_penalty: f64,
+        cooling_factor: f64,
+    ) -> Beam {
+        let i = candidate.collection;
+        let mut beam = parent.clone();
+        let items = self.collections[i].recommend_indices(
+            &beam.item_temps,
+            self.position_mask.len(),
+            temp_penalty,
+        );
+        beam.is_available[i] = false;
+        heat_items(&mut beam.item_temps, &items, cooling_factor);
+        beam.rows.push((self.indices[i], items.into()));
+        beam.score = candidate.score;
+        beam
+    }
+
     fn emit_recommendation(
         &mut self,
         temp_penalty: f64,
@@ -76,10 +205,7 @@ impl RecommenderState {
     }
 
     fn update_temperatures(&mut self, items: &[usize], cooling_factor: f64) {
-        self.item_temps = self.item_temps.iter().map(|t| t * cooling_factor).collect();
-        for &item in items {
-            self.item_temps[item] += 1.0;
-        }
+        heat_items(&mut self.item_temps, items, cooling_factor);
     }
 
     fn find_best_collection(&self, temp_penalty: f64) -> Option<(usize, f64)> {
@@ -103,6 +229,15 @@ impl RecommenderState {
             };
         }
         best
+    }
+}
+
+fn heat_items(item_temps: &mut [f64], items: &[usize], cooling_factor: f64) {
+    for temp in item_temps.iter_mut() {
+        *temp *= cooling_factor;
+    }
+    for &item in items {
+        item_temps[item] += 1.0;
     }
 }
 
@@ -169,5 +304,102 @@ mod tests {
         let row2 = 0.31 * 0.6 + 0.30 * 0.3 + (0.35 * 0.1_f64.powf(0.85)) * 0.1;
         let expected_score = row0 / 1.0 + row1 / 2.0 + row2 / 3.0;
         assert!((score - expected_score).abs() < 1e-12);
+    }
+
+    /// Collections with overlapping items and deterministic pseudo-random scores.
+    fn overlapping_collections(num_collections: usize) -> Vec<Collection> {
+        (0..num_collections)
+            .map(|c| {
+                let items: Vec<usize> = (0..4).map(|i| (c * 3 + i * 5) % 11).collect();
+                let scores: Vec<f64> = (0..4)
+                    .map(|i| ((c * 37 + i * 53 + 17) % 101) as f64 / 101.0)
+                    .collect();
+                Collection::new(&scores, &items, c % 3 == 0)
+            })
+            .collect()
+    }
+
+    /// Best score over all ordered selections of `num_rows` collections.
+    fn brute_force_score(
+        collections: &[Collection],
+        position_mask: &[f64],
+        num_rows: usize,
+        used: &mut Vec<usize>,
+        item_temps: &[f64],
+    ) -> f64 {
+        if used.len() == num_rows {
+            return 0.0;
+        }
+        let mut best = f64::NEG_INFINITY;
+        for (i, coll) in collections.iter().enumerate() {
+            if used.contains(&i) {
+                continue;
+            }
+            let row_score = coll.score(item_temps, position_mask, 0.1) / (1.0 + used.len() as f64);
+            let items = coll.recommend_indices(item_temps, position_mask.len(), 0.1);
+            let mut next_temps: Vec<f64> = item_temps.iter().map(|t| t * 0.85).collect();
+            for item in items {
+                next_temps[item] += 1.0;
+            }
+            used.push(i);
+            let rest = brute_force_score(collections, position_mask, num_rows, used, &next_temps);
+            used.pop();
+            best = best.max(row_score + rest);
+        }
+        best
+    }
+
+    #[test]
+    fn beam_search_beats_greedy() {
+        // The first collection is the best one but it overlaps with both others.
+        let collections = vec![
+            Collection::new(&[1.0, 1.0], &[0, 1], false),
+            Collection::new(&[0.9, 0.9], &[0, 2], false),
+            Collection::new(&[0.9, 0.9], &[1, 3], false),
+        ];
+        let position_mask = vec![0.5, 0.5];
+
+        let mut state = RecommenderState::new(&collections, position_mask.clone());
+        let (greedy_rows, greedy_score) = state.recommend_page(2, 0.1, 1.0);
+        assert_eq!(greedy_rows[0].0, 0);
+        // Row 0: 1.0; Row 1: (0.9*0.5 + 0.09*0.5) / 2
+        assert!((greedy_score - 1.2475).abs() < 1e-12);
+
+        let state = RecommenderState::new(&collections, position_mask);
+        let (rows, score) = state.recommend_page_beam(2, 0.1, 1.0, 2);
+        assert_eq!(rows, vec![(1, vec![0, 2]), (2, vec![1, 3])]);
+        // Row 0: 0.9; Row 1: 0.9 / 2
+        assert!((score - 1.35).abs() < 1e-12);
+    }
+
+    #[test]
+    fn beam_search_with_unit_width_is_greedy() {
+        let collections = overlapping_collections(20);
+        let mut state = RecommenderState::new(&collections, vec![0.6, 0.3, 0.1]);
+        let beam_page = state.recommend_page_beam(10, 0.1, 0.85, 1);
+        let greedy_page = state.recommend_page(10, 0.1, 0.85);
+        assert_eq!(beam_page, greedy_page);
+    }
+
+    #[test]
+    fn wide_beam_search_is_exhaustive() {
+        let collections = overlapping_collections(6);
+        let position_mask = vec![0.6, 0.3, 0.1];
+        let expected =
+            brute_force_score(&collections, &position_mask, 4, &mut Vec::new(), &[0.0; 11]);
+
+        let state = RecommenderState::new(&collections, position_mask);
+        let (rows, score) = state.recommend_page_beam(4, 0.1, 0.85, 1_000);
+        assert_eq!(rows.len(), 4);
+        assert!((score - expected).abs() < 1e-12);
+    }
+
+    #[test]
+    fn beam_search_with_more_rows_than_collections() {
+        let state = RecommenderState::new(&overlapping_collections(3), vec![0.6, 0.3, 0.1]);
+        let (rows, _) = state.recommend_page_beam(10, 0.1, 0.85, 2);
+        let mut indices: Vec<usize> = rows.iter().map(|&(i, _)| i).collect();
+        indices.sort();
+        assert_eq!(indices, vec![0, 1, 2]);
     }
 }

@@ -8,12 +8,12 @@ input data is excluded.
 Run from the repository root:
 
     maturin develop --release
-    uv run --no-sync python scripts/benchmark_recommend.py
+    uv run scripts/benchmark_recommend.py
 
 Note:
     Build with `maturin develop --release` to get the fast recommendations. Plain
     `maturin develop` creates an unoptimized debug build, which is not suitable
-    for benchmarking. The `--no-sync` flag makes uv use the installed build as is.
+    for benchmarking.
 
 Results:
     Elapsed: 29.3 ms (median of 5 runs, range 28.3-31.0 ms), release build.
