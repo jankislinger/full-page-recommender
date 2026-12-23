@@ -64,7 +64,8 @@ def main() -> None:
         print(f"Row {i + 1}: Collection {row.collection_index}")
         print(f"Items: {row.items}")
 
-    print(f"\nElapsed: {elapsed * 1000:.1f}ms")
+    print(f"\nScore: {page.score:.4f}")
+    print(f"Elapsed: {elapsed * 1000:.1f}ms")
 
 
 if __name__ == "__main__":

@@ -12,7 +12,11 @@ pub mod models;
 pub mod ranker;
 mod recommender_state;
 
-fn into_recommended_page(py: Python<'_>, rows: Vec<(usize, Vec<usize>)>) -> PyResult<Py<PyAny>> {
+fn into_recommended_page(
+    py: Python<'_>,
+    rows: Vec<(usize, Vec<usize>)>,
+    score: f64,
+) -> PyResult<Py<PyAny>> {
     let models = py.import("full_page_recommender.models")?;
     let row_construct = models
         .getattr("RecommendedRow")?
@@ -33,6 +37,7 @@ fn into_recommended_page(py: Python<'_>, rows: Vec<(usize, Vec<usize>)>) -> PyRe
 
     let page_kwargs = PyDict::new(py);
     page_kwargs.set_item("rows", py_rows)?;
+    page_kwargs.set_item("score", score)?;
     page_construct
         .call((), Some(&page_kwargs))
         .map(Bound::unbind)
@@ -90,7 +95,8 @@ impl PyCollection {
 ///     RecommendedPage(
 ///         rows=[
 ///             RecommendedRow(collection_index=0, items=[1, 4]),
-///         ]
+///         ],
+///         score=0.42,
 ///     )
 #[pyfunction]
 #[pyo3(signature = (collections, position_mask, num_rows, *, temp_penalty=0.1, cooling_factor=0.85))]
@@ -105,8 +111,8 @@ fn recommend(
     // TODO: do it without cloning Collection
     let collections: Vec<Collection> = collections.iter().map(|c| (c.inner).clone()).collect();
     let mut recommender_state = RecommenderState::new(&collections, position_mask);
-    let rows = recommender_state.recommend_page(num_rows, temp_penalty, cooling_factor);
-    into_recommended_page(py, rows)
+    let (rows, score) = recommender_state.recommend_page(num_rows, temp_penalty, cooling_factor);
+    into_recommended_page(py, rows, score)
 }
 
 pub struct EaseFPR {
@@ -142,7 +148,7 @@ impl EaseFPR {
         }
     }
 
-    pub fn recommend(&self, history: &[usize]) -> Vec<(usize, Vec<usize>)> {
+    pub fn recommend(&self, history: &[usize]) -> (Vec<(usize, Vec<usize>)>, f64) {
         self.ranker.recommend_page(
             history,
             &self.collections,
@@ -236,11 +242,12 @@ impl PyEaseFPR {
     ///         rows=[
     ///             RecommendedRow(collection_index=1, items=[2, 1]),
     ///             RecommendedRow(collection_index=3, items=[2, 3]),
-    ///         ]
+    ///         ],
+    ///         score=1.13,
     ///     )
     fn recommend(&self, py: Python<'_>, history: Vec<usize>) -> PyResult<Py<PyAny>> {
-        let rows = self.inner.recommend(&history);
-        into_recommended_page(py, rows)
+        let (rows, score) = self.inner.recommend(&history);
+        into_recommended_page(py, rows, score)
     }
 }
 
@@ -277,7 +284,7 @@ impl TwoTowerFPR {
         }
     }
 
-    pub fn recommend(&self, user_embedding: &[f64]) -> Vec<(usize, Vec<usize>)> {
+    pub fn recommend(&self, user_embedding: &[f64]) -> (Vec<(usize, Vec<usize>)>, f64) {
         self.ranker.recommend_page(
             user_embedding,
             &self.collections,
@@ -364,11 +371,12 @@ impl PyTwoTowerFPR {
     ///         rows=[
     ///             RecommendedRow(collection_index=1, items=[2, 1]),
     ///             RecommendedRow(collection_index=3, items=[2, 3]),
-    ///         ]
+    ///         ],
+    ///         score=1.85,
     ///     )
     fn recommend(&self, py: Python<'_>, user_embedding: Vec<f64>) -> PyResult<Py<PyAny>> {
-        let rows = self.inner.recommend(&user_embedding);
-        into_recommended_page(py, rows)
+        let (rows, score) = self.inner.recommend(&user_embedding);
+        into_recommended_page(py, rows, score)
     }
 }
 

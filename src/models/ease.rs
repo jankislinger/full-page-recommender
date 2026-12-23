@@ -51,11 +51,13 @@ mod tests {
         ];
         let position_mask = vec![0.8, 0.2];
 
-        let recommendations =
+        let (recommendations, score) =
             ease.recommend_page(&inputs, &collections, &position_mask, 2, 1.0, 1.0);
 
         assert_eq!(recommendations.len(), 2);
         assert_eq!(recommendations[0], (1, vec![2, 1]));
         assert_eq!(recommendations[1], (3, vec![2, 3]));
+        // Row 0: 0.9*0.8 + 0.2*0.2 = 0.76; Row 1: (0.9*0.8 + 0.1*0.2) / 2 = 0.37
+        assert!((score - 1.13).abs() < 1e-12);
     }
 }

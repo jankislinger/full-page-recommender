@@ -22,18 +22,25 @@ class RecommendedPage(BaseModel):
 
     Attributes:
         rows (list[RecommendedRow]): Ordered recommended rows on the page.
+        score (float): Discounted sum of the recommended row scores.
     """
 
     model_config = ConfigDict(frozen=True)
 
     rows: list[RecommendedRow]
+    score: float
 
     def __repr__(self) -> str:
         """Return a multi-line Python-formatted representation of the page."""
         if not self.rows:
-            return "RecommendedPage(rows=[])"
+            return f"RecommendedPage(rows=[], score={self.score!r})"
         formatted_rows = ",\n".join(f"        {row!r}" for row in self.rows)
-        return f"RecommendedPage(\n    rows=[\n{formatted_rows},\n    ]\n)"
+        return (
+            f"RecommendedPage(\n"
+            f"    rows=[\n{formatted_rows},\n    ],\n"
+            f"    score={self.score!r},\n"
+            f")"
+        )
 
     def __str__(self) -> str:
         """Return a multi-line formatted string representation of the page."""

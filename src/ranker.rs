@@ -14,7 +14,7 @@ pub trait Ranker {
         num_rows: usize,
         temp_penalty: f64,
         cooling_factor: f64,
-    ) -> Vec<(usize, Vec<usize>)> {
+    ) -> (Vec<(usize, Vec<usize>)>, f64) {
         let item_scores = self.rank_items(inputs);
         let collections = score_collections(collections, &item_scores);
         let mut rs = RecommenderState::new(&collections, position_mask.into());
@@ -73,9 +73,11 @@ mod tests {
             CollectionDefinition::new(&[7, 8, 9], false),
         ];
         let position_mask = vec![0.8, 0.2];
-        let recommendations = ranker.recommend_page(&(), &collections, &position_mask, 1, 0.7, 0.7);
+        let (recommendations, score) =
+            ranker.recommend_page(&(), &collections, &position_mask, 1, 0.7, 0.7);
         assert_eq!(recommendations.len(), 1);
         assert_eq!(recommendations[0].0, 2);
         assert_eq!(recommendations[0].1, vec![9, 8]);
+        assert!((score - (0.9 * 0.8 + 0.8 * 0.2)).abs() < 1e-12);
     }
 }

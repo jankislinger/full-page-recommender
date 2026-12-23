@@ -37,10 +37,12 @@ class TestRecommend(unittest.TestCase):
             position_mask=[0.8, 0.2],
             num_rows=1,
         )
+        self.assertIsInstance(recommendations, RecommendedPage)
         self.assertEqual(
-            recommendations,
-            RecommendedPage(rows=[RecommendedRow(collection_index=0, items=[1, 4])]),
+            recommendations.rows,
+            [RecommendedRow(collection_index=0, items=[1, 4])],
         )
+        self.assertAlmostEqual(recommendations.score, 0.5 * 0.8 + 0.1 * 0.2)
 
 
 class TestEaseFPR(unittest.TestCase):
@@ -70,13 +72,15 @@ class TestEaseFPR(unittest.TestCase):
             cooling_factor=1.0,
         )
         recommendations = fpr.recommend(history=[0])
-        expected = RecommendedPage(
-            rows=[
+        self.assertIsInstance(recommendations, RecommendedPage)
+        self.assertEqual(
+            recommendations.rows,
+            [
                 RecommendedRow(collection_index=1, items=[2, 1]),
                 RecommendedRow(collection_index=3, items=[2, 3]),
-            ]
+            ],
         )
-        self.assertEqual(recommendations, expected)
+        self.assertAlmostEqual(recommendations.score, 1.13)
 
     def test_benchmark(self):
         """Benchmark PyEaseFPR on a synthetic dataset."""
@@ -141,13 +145,15 @@ class TestTwoTowerFPR(unittest.TestCase):
             cooling_factor=1.0,
         )
         recommendations = fpr.recommend(user_embedding=[1.0, 1.0])
-        expected = RecommendedPage(
-            rows=[
+        self.assertIsInstance(recommendations, RecommendedPage)
+        self.assertEqual(
+            recommendations.rows,
+            [
                 RecommendedRow(collection_index=1, items=[2, 1]),
                 RecommendedRow(collection_index=3, items=[2, 3]),
-            ]
+            ],
         )
-        self.assertEqual(recommendations, expected)
+        self.assertAlmostEqual(recommendations.score, 1.85)
 
 
 if __name__ == "__main__":

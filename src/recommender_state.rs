@@ -45,25 +45,34 @@ impl RecommenderState {
         num_rows: usize,
         temp_penalty: f64,
         cooling_factor: f64,
-    ) -> Vec<(usize, Vec<usize>)> {
-        (0..num_rows)
-            .map_while(|_| self.emit_recommendation(temp_penalty, cooling_factor))
-            .collect()
+    ) -> (Vec<(usize, Vec<usize>)>, f64) {
+        let mut rows = Vec::with_capacity(num_rows);
+        let mut page_score = 0.0;
+        for row_idx in 0..num_rows {
+            let Some((coll_idx, items, row_score)) =
+                self.emit_recommendation(temp_penalty, cooling_factor)
+            else {
+                break;
+            };
+            page_score += row_score / (1.0 + row_idx as f64);
+            rows.push((coll_idx, items));
+        }
+        (rows, page_score)
     }
 
     fn emit_recommendation(
         &mut self,
         temp_penalty: f64,
         cooling_factor: f64,
-    ) -> Option<(usize, Vec<usize>)> {
-        let i: usize = self.find_best_collection(temp_penalty)?;
+    ) -> Option<(usize, Vec<usize>, f64)> {
+        let (i, row_score) = self.find_best_collection(temp_penalty)?;
         let coll_idx = self.indices[i];
         let collection = &self.collections.as_ref()[i];
         let items =
             collection.recommend_indices(&self.item_temps, self.position_mask.len(), temp_penalty);
         self.is_available[i] = false;
         self.update_temperatures(&items, cooling_factor);
-        Some((coll_idx, items))
+        Some((coll_idx, items, row_score))
     }
 
     fn update_temperatures(&mut self, items: &[usize], cooling_factor: f64) {
@@ -73,7 +82,7 @@ impl RecommenderState {
         }
     }
 
-    fn find_best_collection(&self, temp_penalty: f64) -> Option<usize> {
+    fn find_best_collection(&self, temp_penalty: f64) -> Option<(usize, f64)> {
         let mut best: Option<(usize, f64)> = None;
         for (i, coll) in self.collections.iter().enumerate() {
             if !self.is_available[i] {
@@ -93,7 +102,7 @@ impl RecommenderState {
                 _ => best,
             };
         }
-        best.map(|(i, _)| i)
+        best
     }
 }
 
@@ -123,9 +132,10 @@ mod tests {
             ],
             vec![0.6, 0.3, 0.1],
         );
-        let (collection_idx, items) = state.emit_recommendation(0.1, 0.0).unwrap();
+        let (collection_idx, items, row_score) = state.emit_recommendation(0.1, 0.0).unwrap();
         assert_eq!(collection_idx, 1);
         assert_eq!(&items, &[3, 2, 1]);
+        assert!((row_score - (0.9 * 0.6 + 0.5 * 0.3 + 0.2 * 0.1)).abs() < 1e-12);
     }
 
     #[test]
@@ -135,8 +145,9 @@ mod tests {
             &vec![Collection::new(&[0.1, 0.9, 0.4], &coll_items, true)],
             vec![0.6, 0.3, 0.1],
         );
-        let (_, recom_items) = state.emit_recommendation(0.1, 0.0).unwrap();
+        let (_, recom_items, row_score) = state.emit_recommendation(0.1, 0.0).unwrap();
         assert_eq!(&recom_items, &coll_items);
+        assert!((row_score - (0.1 * 0.6 + 0.9 * 0.3 + 0.4 * 0.1)).abs() < 1e-12);
     }
 
     #[test]
@@ -149,8 +160,14 @@ mod tests {
             ],
             vec![0.6, 0.3, 0.1],
         );
-        let rows = state.recommend_page(3, 0.1, 0.85);
+        let (rows, score) = state.recommend_page(3, 0.1, 0.85);
         let expected = vec![(0, vec![0, 1, 2]), (2, vec![5, 6, 7]), (1, vec![3, 4, 0])];
         assert_eq!(&rows, &expected);
+
+        let row0 = 0.92 * 0.6 + 0.91 * 0.3 + 0.90 * 0.1;
+        let row1 = 0.32 * 0.6 + 0.31 * 0.3 + 0.30 * 0.1;
+        let row2 = 0.31 * 0.6 + 0.30 * 0.3 + (0.35 * 0.1_f64.powf(0.85)) * 0.1;
+        let expected_score = row0 / 1.0 + row1 / 2.0 + row2 / 3.0;
+        assert!((score - expected_score).abs() < 1e-12);
     }
 }
