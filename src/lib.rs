@@ -81,7 +81,8 @@ impl PyCollection {
 ///         is the maximum number of items in a row.
 ///     num_rows (int): Maximum number of rows to recommend.
 ///     temp_penalty (float): Factor applied to the score of an item for each unit
-///         of its temperature, which rises by one when shown. Use 1.0 to disable.
+///         of its temperature, which rises by its `position_mask` weight when shown.
+///         Use 1.0 to disable.
 ///     cooling_factor (float): Factor by which item temperatures are multiplied
 ///         after each row. Lower values make the penalty fade faster.
 ///     beam_width (int): Number of best partial pages kept after each row. Use 1
@@ -188,7 +189,8 @@ impl EaseFPR {
 ///         is the maximum number of items in a row.
 ///     num_rows (int): Maximum number of rows to recommend.
 ///     temp_penalty (float): Factor applied to the score of an item for each unit
-///         of its temperature, which rises by one when shown. Use 1.0 to disable.
+///         of its temperature, which rises by its `position_mask` weight when shown.
+///         Use 1.0 to disable.
 ///     cooling_factor (float): Factor by which item temperatures are multiplied
 ///         after each row. Lower values make the penalty fade faster.
 ///
@@ -323,7 +325,8 @@ impl TwoTowerFPR {
 ///         is the maximum number of items in a row.
 ///     num_rows (int): Maximum number of rows to recommend.
 ///     temp_penalty (float): Factor applied to the score of an item for each unit
-///         of its temperature, which rises by one when shown. Use 1.0 to disable.
+///         of its temperature, which rises by its `position_mask` weight when shown.
+///         Use 1.0 to disable.
 ///     cooling_factor (float): Factor by which item temperatures are multiplied
 ///         after each row. Lower values make the penalty fade faster.
 ///

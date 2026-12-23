@@ -238,7 +238,12 @@ impl RecommenderState {
             temp_penalty,
         );
         beam.is_available[i] = false;
-        heat_items(&mut beam.item_temps, &items, cooling_factor);
+        heat_items(
+            &mut beam.item_temps,
+            &items,
+            &self.position_mask,
+            cooling_factor,
+        );
         beam.rows.push((self.indices[i], items.into()));
         beam.score = candidate.score;
         beam
@@ -260,7 +265,12 @@ impl RecommenderState {
     }
 
     fn update_temperatures(&mut self, items: &[usize], cooling_factor: f64) {
-        heat_items(&mut self.item_temps, items, cooling_factor);
+        heat_items(
+            &mut self.item_temps,
+            items,
+            &self.position_mask,
+            cooling_factor,
+        );
     }
 
     fn find_best_collection(&self, temp_penalty: f64) -> Option<(usize, f64)> {
@@ -287,12 +297,17 @@ impl RecommenderState {
     }
 }
 
-fn heat_items(item_temps: &mut [f64], items: &[usize], cooling_factor: f64) {
+fn heat_items(
+    item_temps: &mut [f64],
+    items: &[usize],
+    position_mask: &[f64],
+    cooling_factor: f64,
+) {
     for temp in item_temps.iter_mut() {
         *temp *= cooling_factor;
     }
-    for &item in items {
-        item_temps[item] += 1.0;
+    for (&item, &weight) in items.iter().zip(position_mask.iter()) {
+        item_temps[item] += weight;
     }
 }
 
@@ -356,9 +371,24 @@ mod tests {
 
         let row0 = 0.92 * 0.6 + 0.91 * 0.3 + 0.90 * 0.1;
         let row1 = 0.32 * 0.6 + 0.31 * 0.3 + 0.30 * 0.1;
-        let row2 = 0.31 * 0.6 + 0.30 * 0.3 + (0.35 * 0.1_f64.powf(0.85)) * 0.1;
+        let row2 = 0.31 * 0.6 + 0.30 * 0.3 + (0.35 * 0.1_f64.powf(0.6 * 0.85)) * 0.1;
         let expected_score = row0 / 1.0 + row1 / 2.0 + row2 / 3.0;
         assert!((score - expected_score).abs() < 1e-12);
+    }
+
+    #[test]
+    fn temperature_increases_by_position_mask_weight() {
+        let mut state = RecommenderState::new(
+            &[Collection::new(&[0.9, 0.5, 0.1], &[0, 1, 2], false)],
+            vec![0.6, 0.3, 0.1],
+        );
+        state.emit_recommendation(0.1, 0.5).unwrap();
+        assert_eq!(state.item_temps, vec![0.6, 0.3, 0.1]);
+
+        heat_items(&mut state.item_temps, &[2, 0], &[0.6, 0.3, 0.1], 0.5);
+        assert!((state.item_temps[0] - (0.6 * 0.5 + 0.3)).abs() < 1e-12);
+        assert!((state.item_temps[1] - (0.3 * 0.5)).abs() < 1e-12);
+        assert!((state.item_temps[2] - (0.1 * 0.5 + 0.6)).abs() < 1e-12);
     }
 
     /// Collections with overlapping items and deterministic pseudo-random scores.
@@ -393,8 +423,8 @@ mod tests {
             let row_score = coll.score(item_temps, position_mask, 0.1) / (1.0 + used.len() as f64);
             let items = coll.recommend_indices(item_temps, position_mask.len(), 0.1);
             let mut next_temps: Vec<f64> = item_temps.iter().map(|t| t * 0.85).collect();
-            for item in items {
-                next_temps[item] += 1.0;
+            for (item, &weight) in items.into_iter().zip(position_mask.iter()) {
+                next_temps[item] += weight;
             }
             used.push(i);
             let rest = brute_force_score(collections, position_mask, num_rows, used, &next_temps);
@@ -417,8 +447,9 @@ mod tests {
         let mut state = RecommenderState::new(&collections, position_mask.clone());
         let (greedy_rows, greedy_score) = state.recommend_page(2, 0.1, 1.0);
         assert_eq!(greedy_rows[0].0, 0);
-        // Row 0: 1.0; Row 1: (0.9*0.5 + 0.09*0.5) / 2
-        assert!((greedy_score - 1.2475).abs() < 1e-12);
+        // Row 0: 1.0; Row 1: (0.9*0.5 + (0.9 * 0.1^0.5)*0.5) / 2
+        let expected_greedy = 1.0 + (0.9 * 0.5 + (0.9 * 0.1_f64.powf(0.5)) * 0.5) / 2.0;
+        assert!((greedy_score - expected_greedy).abs() < 1e-12);
 
         let state = RecommenderState::new(&collections, position_mask);
         let (rows, score) = state.recommend_page_beam(2, 0.1, 1.0, 2);
