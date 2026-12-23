@@ -1,5 +1,7 @@
 .PHONY: format lint lint-fix test docs docs-serve
 
+check: lint test
+
 format:
 	cargo fmt
 	uv run ruff format

@@ -297,12 +297,7 @@ impl RecommenderState {
     }
 }
 
-fn heat_items(
-    item_temps: &mut [f64],
-    items: &[usize],
-    position_mask: &[f64],
-    cooling_factor: f64,
-) {
+fn heat_items(item_temps: &mut [f64], items: &[usize], position_mask: &[f64], cooling_factor: f64) {
     for temp in item_temps.iter_mut() {
         *temp *= cooling_factor;
     }
