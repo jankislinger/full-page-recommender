@@ -39,7 +39,13 @@ impl Collection {
     ) -> f64 {
         let mut item_scores = dedupe_scores(&self.scores, &self.items, item_temps, temp_penalty);
         if !self.is_sorted {
-            item_scores.sort_by(rev_cmp_float)
+            // Only the visible items matter, avoid sorting the whole collection.
+            let top_k = position_mask.len();
+            if 0 < top_k && top_k < item_scores.len() {
+                item_scores.select_nth_unstable_by(top_k - 1, rev_cmp_float);
+                item_scores.truncate(top_k);
+            }
+            item_scores.sort_unstable_by(rev_cmp_float)
         }
         item_scores
             .iter()
@@ -102,7 +108,10 @@ fn dedupe_scores(
     scores
         .iter()
         .zip(items.iter())
-        .map(|(&score, &i)| score * temp_penalty.powf(item_temps[i]))
+        .map(|(&score, &i)| match item_temps[i] {
+            0.0 => score,
+            temp => score * temp_penalty.powf(temp),
+        })
         .collect()
 }
 
