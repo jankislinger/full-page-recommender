@@ -6,6 +6,10 @@ from pydantic import BaseModel, ConfigDict
 class RecommendedRow(BaseModel):
     """A single recommended row on a full page.
 
+    Used as the element type of
+    [`RecommendedPage.rows`][full_page_recommender.models.RecommendedPage]
+    to represent each selected collection and its ordered items.
+
     Attributes:
         collection_index (int): Index of the recommended collection.
         items (list[int]): Ordered indices of the recommended items in the row.
@@ -19,6 +23,10 @@ class RecommendedRow(BaseModel):
 
 class RecommendedPage(BaseModel):
     """A full-page recommendation consisting of ordered rows.
+
+    Returned by [`recommend`][full_page_recommender.recommend],
+    [`PyEaseFPR.recommend`][full_page_recommender.PyEaseFPR.recommend], and
+    [`PyTwoTowerFPR.recommend`][full_page_recommender.PyTwoTowerFPR.recommend].
 
     Attributes:
         rows (list[RecommendedRow]): Ordered recommended rows on the page.

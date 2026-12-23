@@ -19,10 +19,12 @@ frames = [
 [dependency-groups]
 dev = [
     "full-page-recommender[frames]",
+    "mkdocstrings[python]>=1.0.6",
     "numpy>=2.5.5",
     "pytest>=9.2.0",
     "ruff>=0.17.8",
     "ty>=1.5.0",
+    "zensical>=0.1.7",
 ]
 
 [build-system]

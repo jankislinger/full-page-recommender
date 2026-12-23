@@ -37,3 +37,6 @@ jobs:
 
     - name: Run tests
       run: uv run --all-extras pytest
+
+    - name: Build docs
+      run: uv run --all-extras zensical build --clean --strict

@@ -1,5 +1,7 @@
 """Polars DataFrame helpers for full-page recommendations."""
 
+from typing import Any
+
 import polars as pl
 
 from full_page_recommender import PyCollection, recommend
@@ -12,7 +14,7 @@ def recommend_frames_2(
     *,
     position_mask: list[float],
     num_rows: int,
-    **kwargs,
+    **kwargs: Any,
 ) -> pl.DataFrame:
     """Run recommender from a data frame.
 

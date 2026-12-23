@@ -1,4 +1,4 @@
-.PHONY: lint test
+.PHONY: format lint lint-fix test docs docs-serve
 
 format:
 	cargo fmt
@@ -21,3 +21,9 @@ test:
 	cargo test
 	maturin develop
 	uv run pytest
+
+docs:
+	uv run --all-extras zensical build --clean --strict
+
+docs-serve:
+	uv run --all-extras zensical serve --strict

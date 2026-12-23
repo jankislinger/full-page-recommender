@@ -1,0 +1,66 @@
+site_name: Full Page Recommender
+site_description: A modular framework for multi-carousel full-page recommendations.
+repo_url: https://github.com/jankislinger/full-page-recommender
+repo_name: jankislinger/full-page-recommender
+
+theme:
+  variant: modern
+  features:
+    - content.code.copy
+    - navigation.sections
+    - navigation.footer
+    - toc.follow
+    - search.suggest
+    - search.highlight
+  palette:
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      toggle:
+        icon: material/brightness-7
+        name: Switch to dark mode
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      toggle:
+        icon: material/brightness-4
+        name: Switch to light mode
+
+plugins:
+  - search
+  - mkdocstrings:
+      handlers:
+        python:
+          paths: [python]
+          options:
+            docstring_style: google
+            docstring_options:
+              warn_unknown_params: false
+              warn_missing_types: false
+            force_inspection: true
+            show_root_heading: true
+            show_root_full_path: false
+            show_source: true
+            separate_signature: true
+            show_signature_annotations: true
+            signature_crossrefs: true
+            merge_init_into_class: true
+            members_order: source
+            filters:
+              - "!^_"
+              - "!^model_config$"
+
+markdown_extensions:
+  - admonition
+  - tables
+  - toc:
+      permalink: true
+  - pymdownx.highlight
+  - pymdownx.superfences
+  - pymdownx.tabbed:
+      alternate_style: true
+
+nav:
+  - Home: index.md
+  - API Reference:
+      - Recommender: reference/recommender.md
+      - Models: reference/models.md
+      - DataFrames: reference/data_frames.md
