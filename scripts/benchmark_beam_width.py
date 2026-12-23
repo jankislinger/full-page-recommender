@@ -12,6 +12,9 @@ Run from the repository root:
 Note:
     Build with `maturin develop --release`. Plain `maturin develop` creates an
     unoptimized debug build, which is not suitable for benchmarking.
+
+    All CPU cores are used by default. Set the `RAYON_NUM_THREADS` environment
+    variable to limit the number of threads.
 """
 
 import random

@@ -122,12 +122,14 @@ fn recommend(
     }
     // TODO: do it without cloning Collection
     let collections: Vec<Collection> = collections.iter().map(|c| (c.inner).clone()).collect();
-    let mut recommender_state = RecommenderState::new(&collections, position_mask);
-    let (rows, score) = if beam_width == 1 {
-        recommender_state.recommend_page(num_rows, temp_penalty, cooling_factor)
-    } else {
-        recommender_state.recommend_page_beam(num_rows, temp_penalty, cooling_factor, beam_width)
-    };
+    let (rows, score) = py.detach(|| {
+        let mut state = RecommenderState::new(&collections, position_mask);
+        if beam_width == 1 {
+            state.recommend_page(num_rows, temp_penalty, cooling_factor)
+        } else {
+            state.recommend_page_beam(num_rows, temp_penalty, cooling_factor, beam_width)
+        }
+    });
     into_recommended_page(py, rows, score)
 }
 
@@ -262,7 +264,7 @@ impl PyEaseFPR {
     ///         score=1.13,
     ///     )
     fn recommend(&self, py: Python<'_>, history: Vec<usize>) -> PyResult<Py<PyAny>> {
-        let (rows, score) = self.inner.recommend(&history);
+        let (rows, score) = py.detach(|| self.inner.recommend(&history));
         into_recommended_page(py, rows, score)
     }
 }
@@ -391,7 +393,7 @@ impl PyTwoTowerFPR {
     ///         score=1.85,
     ///     )
     fn recommend(&self, py: Python<'_>, user_embedding: Vec<f64>) -> PyResult<Py<PyAny>> {
-        let (rows, score) = self.inner.recommend(&user_embedding);
+        let (rows, score) = py.detach(|| self.inner.recommend(&user_embedding));
         into_recommended_page(py, rows, score)
     }
 }

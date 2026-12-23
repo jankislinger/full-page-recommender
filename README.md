@@ -127,6 +127,14 @@ different beam widths (with a release build):
 uv run --no-sync python scripts/benchmark_beam_width.py
 ```
 
+Beam search runs in parallel on all CPU cores. Set the `RAYON_NUM_THREADS`
+environment variable to limit the number of threads. The recommendations do not
+depend on it.
+
+The thread pool does not survive `fork()`. If your server forks worker
+processes, call the recommender only in the workers, or start them with `spawn`.
+Otherwise, the workers could hang.
+
 Or use `recommend` directly from Python:
 
 ```python

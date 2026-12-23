@@ -1,6 +1,8 @@
 use crate::collection::{rev_cmp_float, Collection};
+use rayon::prelude::*;
 use std::cmp::Ordering;
-use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering as AtomicOrdering};
+use std::sync::{Arc, Mutex};
 
 pub struct RecommenderState {
     collections: Arc<[Collection]>,
@@ -27,11 +29,66 @@ struct Candidate {
     score: f64,
 }
 
+impl Candidate {
+    /// Order by decreasing score, then by the order of beams and collections.
+    fn cmp_rank(&self, other: &Self) -> Ordering {
+        rev_cmp_float(&self.score, &other.score)
+            .then(self.parent.cmp(&other.parent))
+            .then(self.collection.cmp(&other.collection))
+    }
+}
+
+/// The best candidates found so far, shared by threads searching different beams.
+struct TopCandidates {
+    best: Mutex<Vec<Candidate>>,
+    /// Bits of the worst kept score, negative infinity until the list is full.
+    /// It never decreases, so a stale value only makes pruning less effective.
+    threshold: AtomicU64,
+    beam_width: usize,
+}
+
+impl TopCandidates {
+    fn new(beam_width: usize) -> Self {
+        Self {
+            best: Mutex::new(Vec::new()),
+            threshold: AtomicU64::new(f64::NEG_INFINITY.to_bits()),
+            beam_width,
+        }
+    }
+
+    fn threshold(&self) -> f64 {
+        f64::from_bits(self.threshold.load(AtomicOrdering::Relaxed))
+    }
+
+    fn insert(&self, candidate: Candidate) {
+        // Ties with the threshold must be resolved under the lock.
+        if candidate.score < self.threshold() {
+            return;
+        }
+        let mut best = self.best.lock().expect("Lock must not be poisoned");
+        let position = best.partition_point(|c| c.cmp_rank(&candidate).is_lt());
+        if position == self.beam_width {
+            return;
+        }
+        best.insert(position, candidate);
+        best.truncate(self.beam_width);
+        if best.len() == self.beam_width {
+            let worst = best[self.beam_width - 1].score;
+            self.threshold
+                .store(worst.to_bits(), AtomicOrdering::Relaxed);
+        }
+    }
+
+    fn into_vec(self) -> Vec<Candidate> {
+        self.best.into_inner().expect("Lock must not be poisoned")
+    }
+}
+
 impl RecommenderState {
     pub fn new(collections: &[Collection], position_mask: Vec<f64>) -> Self {
         let num_items = guess_num_items(collections);
         let mut scored_collections: Vec<(usize, f64, &Collection)> = collections
-            .iter()
+            .par_iter()
             .enumerate()
             .map(|(i, c)| (i, c.potential(&position_mask), c))
             .collect();
@@ -103,7 +160,7 @@ impl RecommenderState {
                 break;
             }
             beams = candidates
-                .iter()
+                .par_iter()
                 .map(|c| self.extend_beam(&beams[c.parent], c, temp_penalty, cooling_factor))
                 .collect();
         }
@@ -128,44 +185,42 @@ impl RecommenderState {
         temp_penalty: f64,
         beam_width: usize,
     ) -> Vec<Candidate> {
-        let mut best: Vec<Candidate> = Vec::new();
-        for (parent, beam) in beams.iter().enumerate() {
-            for (i, coll) in self.collections.iter().enumerate() {
-                if !beam.is_available[i] {
-                    continue;
-                }
-
-                let threshold = if best.len() == beam_width {
-                    best.last().map(|c| c.score)
-                } else {
-                    None
-                };
-                let upper_bound = beam.score + self.max_scores[i] / row_discount;
-                if threshold.is_some_and(|t| t >= upper_bound) {
-                    break;
-                }
-
-                let row_score = coll.score(&beam.item_temps, &self.position_mask, temp_penalty);
-                let score = beam.score + row_score / row_discount;
-                if threshold.is_some_and(|t| t >= score) {
-                    continue;
-                }
-
-                if threshold.is_some() {
-                    best.pop();
-                }
-                let position = best.partition_point(|c| c.score >= score);
-                best.insert(
-                    position,
-                    Candidate {
-                        parent,
-                        collection: i,
-                        score,
-                    },
-                );
-            }
+        let top = TopCandidates::new(beam_width);
+        let search =
+            |(parent, beam)| self.search_beam(parent, beam, row_discount, temp_penalty, &top);
+        if beams.len() == 1 {
+            beams.iter().enumerate().for_each(search);
+        } else {
+            beams.par_iter().enumerate().for_each(search);
         }
-        best
+        top.into_vec()
+    }
+
+    /// Offer extensions of a single beam to the shared list of top candidates.
+    fn search_beam(
+        &self,
+        parent: usize,
+        beam: &Beam,
+        row_discount: f64,
+        temp_penalty: f64,
+        top: &TopCandidates,
+    ) {
+        for (i, coll) in self.collections.iter().enumerate() {
+            if !beam.is_available[i] {
+                continue;
+            }
+            // Prune only strictly worse candidates so that the resolution of ties
+            // does not depend on the timing of threads.
+            if beam.score + self.max_scores[i] / row_discount < top.threshold() {
+                break;
+            }
+            let row_score = coll.score(&beam.item_temps, &self.position_mask, temp_penalty);
+            top.insert(Candidate {
+                parent,
+                collection: i,
+                score: beam.score + row_score / row_discount,
+            });
+        }
     }
 
     fn extend_beam(
@@ -392,6 +447,44 @@ mod tests {
         let (rows, score) = state.recommend_page_beam(4, 0.1, 0.85, 1_000);
         assert_eq!(rows.len(), 4);
         assert!((score - expected).abs() < 1e-12);
+    }
+
+    fn recommend_with_threads(
+        collections: &[Collection],
+        num_threads: usize,
+        beam_width: usize,
+    ) -> (Vec<(usize, Vec<usize>)>, f64) {
+        let pool = rayon::ThreadPoolBuilder::new()
+            .num_threads(num_threads)
+            .build()
+            .unwrap();
+        pool.install(|| {
+            RecommenderState::new(collections, vec![0.6, 0.3, 0.1])
+                .recommend_page_beam(10, 0.1, 0.85, beam_width)
+        })
+    }
+
+    #[test]
+    fn beam_search_does_not_depend_on_num_threads() {
+        let collections = overlapping_collections(40);
+        for beam_width in [1, 2, 3, 8, 32] {
+            let expected = recommend_with_threads(&collections, 1, beam_width);
+            let actual = recommend_with_threads(&collections, 8, beam_width);
+            assert_eq!(actual, expected);
+        }
+    }
+
+    #[test]
+    fn beam_search_resolves_ties_deterministically() {
+        // Each collection is present four times, so most candidates are tied.
+        let collections = vec![overlapping_collections(8); 4].concat();
+        for beam_width in [2, 5, 16] {
+            let expected = recommend_with_threads(&collections, 1, beam_width);
+            for _ in 0..50 {
+                let actual = recommend_with_threads(&collections, 8, beam_width);
+                assert_eq!(actual, expected);
+            }
+        }
     }
 
     #[test]
